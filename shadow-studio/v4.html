@@ -274,6 +274,7 @@ let objOf = new Uint8Array(0), opOf = new Uint8Array(0), selected = new Uint8Arr
 let objInfo = [];
 let fieldBuf = null, objBuf = null, propBuf = null;
 let objNames = [];   // object id -> name Claude gave it
+let raisedOf = new Uint8Array(0);   // shape -> 1 if it's a thin item that sits slightly off the wall or desk
 let readingState = "none";  // none | reading | done | failed | example
 /* ---------- Room geometry (same math as the shader) ---------- */
 function cam() { return { f: S.lens * Math.max(W, H), yh: S.horizon * H, cx: W / 2 }; }
@@ -329,7 +330,7 @@ uniform vec3 uLC[4];
 uniform float uSz[4];
 uniform int uN;
 uniform float uAmbient, uReach, uSteps, uMode, uCompare, uTint, uSamples, uOut, uSeed;
-uniform float uGuide, uThr, uTones;
+uniform float uGuide, uThr, uTones, uThick;
 uniform vec3 uCL, uCS, uCD;
 uniform float uSun[4];
 uniform vec3 uCenter;
@@ -367,7 +368,10 @@ vec3 surfP(vec2 px, out float cls){
     cls = 10.0 + id;
     return d * objDepth(id, (o.r * 65280.0 + o.g * 255.0) / 65535.0);
   }
-  return d * min(planeT(d, cls), BIG);
+  vec3 P = d * min(planeT(d, cls), BIG);
+  // Items with a little thickness (a book on the desk, a clock on the wall) sit slightly off their surface.
+  if (cls < 2.5 && texture2D(uField, uvOf(px)).g > 0.5) P += (cls < 1.5 ? uWN : vec3(0.0, 1.0, 0.0)) * uThick;
+  return P;
 }
 
 // How much light gets from P to Lp: the desk, the wall and each standing object can block it,
@@ -389,6 +393,20 @@ float vis(vec3 P, vec3 Lp, out float planeTr){
     tr *= (X.z > 0.0 && inside(px) && objId(px) < 0.5) ? 1.0 - opAt(px) : 0.0;
   }
   planeTr = tr;
+  // Thin items: look a short way toward the light for the edge of a raised item just above its surface.
+  // That's what gives books, phones, frames and rugs their thin drop shadow. The look is capped at a
+  // few times the item's thickness, so the shadow stays a narrow offset even when the light is low.
+  vec3 dirL = normalize(Lp - P);
+  for (int j = 1; j <= 6; j++) {
+    vec3 X = P + dirL * (uThick * 0.55 * float(j));
+    vec2 px = proj(X);
+    if (X.z <= 0.0 || !inside(px)) break;
+    if (texture2D(uField, uvOf(px)).g < 0.5 || objId(px) > 0.5) continue;
+    float c;
+    planeT(rayD(px), c);
+    float hgt = c < 1.5 ? dot(uWN, X) - uWD : X.y + uHc;
+    if (hgt > -0.002 && hgt < uThick) { tr = 0.0; break; }
+  }
   for (int k = 0; k < ${MAXO}; k++) {
     if (k >= uNObj) break;
     float z = uObjZ[k];
@@ -532,7 +550,7 @@ function initGL() {
   gl.enableVertexAttribArray(a);
   gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
   ["uImg","uField","uObj","uProp","uSize","uF","uYh","uCx","uHc","uWD","uZmax","uWN","uObjZ","uObjT","uNObj","uL","uLC","uSz","uN",
-   "uAmbient","uReach","uSteps","uMode","uCompare","uTint","uSamples","uOut","uSun","uCenter","uSeed","uGuide","uThr","uTones","uCL","uCS","uCD"].forEach((n) => uni[n] = gl.getUniformLocation(prog, n));
+   "uAmbient","uReach","uSteps","uMode","uCompare","uTint","uSamples","uOut","uSun","uCenter","uSeed","uGuide","uThr","uTones","uThick","uCL","uCS","uCD"].forEach((n) => uni[n] = gl.getUniformLocation(prog, n));
   const mk = (filter) => {
     const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
@@ -571,6 +589,7 @@ function render() {
   gl.uniform1f(uni.uTint, S.tap === "lights" ? 0 : 1);
   gl.uniform1f(uni.uSamples, fast ? 1 : 4);
   gl.uniform1f(uni.uGuide, S.guide ? 1 : 0);
+  gl.uniform1f(uni.uThick, 0.014 * sceneDepth());
   gl.uniform1f(uni.uThr, 0.01 + 0.7 * Math.pow(1 - S.balance, 2));
   gl.uniform1f(uni.uTones, S.tones);
   gl.uniform3fv(uni.uCL, hexRGB(S.colLight)); gl.uniform3fv(uni.uCS, hexRGB(S.colShadow)); gl.uniform3fv(uni.uCD, hexRGB(S.colCast));
@@ -822,6 +841,7 @@ function writeTextures() {
   for (let i = 0; i < N; i++) {
     const r = label[i];
     fieldBuf[i * 4] = 0;
+    fieldBuf[i * 4 + 1] = r >= 0 && raisedOf[r] ? 255 : 0;
     fieldBuf[i * 4 + 3] = lineMask[i] ? 255 : 0;
     propBuf[i] = r >= 0 ? opOf[r] : 255;
   }
@@ -946,10 +966,12 @@ function syncSliders() { $("depth").value = S.lights[0].t; $("size").value = S.l
 const PROMPT = (n) => `This is a photo of a coloring book page (black line art, uncolored). An app has found the enclosed shapes in the drawing and drawn a yellow number on each one (1 to ${n}). The app will turn the drawing into a simple 3D scene so it can show how a light would cast shadows. It needs you to read the scene.
 
 For EVERY number, decide what that shape is:
-- "wall": part of a back wall or other vertical background surface (including window frames, and pictures or posters that hang flat on the wall)
+- "wall": part of a back wall or other vertical background surface, or something completely flat on it (a sticker, a decal, a painted pattern, a sheet of paper, the picture inside a frame)
+- "wall_item": something hanging on the wall that has a little thickness (a picture frame, a clock, a calendar, a shelf, a window frame)
 - "glass": a see-through window pane in the wall, that daylight could shine through
 - "view": the outside world seen THROUGH a window or open doorway (distant sky, clouds, mountains, garden, trees or buildings outside). Indoor scenes only. Never mark these as objects; they are far away beyond the wall.
-- "floor": part of the floor, ground, table or desk top that things rest on (including flat things lying on it, like paper or a phone lying flat)
+- "floor": part of the floor, ground, table or desk top that things rest on, or something completely flat lying on it (a sheet of paper, a sticker, a pattern printed on a rug)
+- "floor_item": something lying on the floor or desk that has a little thickness but doesn't stand up (a book, a phone, a rug, a tray, a flat cushion)
 - "sky": sky (outdoor scenes only)
 - "object": part of a thing that stands up out of the scene and would cast its own shadow (a character, a mug, a plant, a lamp, a tree, a rock). For indoor scenes, only things inside the room.
 
@@ -1051,9 +1073,9 @@ function applyReading(ans) {
   const roleOf = new Array(regionCount).fill(null);   // "wall" | "floor" | "sky" | "obj:<name>"
   const shapesAns = (ans && ans.shapes) || {};
   for (const g of numbered) {
-    const v = String(shapesAns[g.n] || "").trim().toLowerCase();
+    const v = String(shapesAns[g.n] || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
     if (v.startsWith("object")) roleOf[g.r] = "obj:" + (v.split(":")[1] || "object").trim();
-    else if (v === "wall" || v === "floor" || v === "sky" || v === "glass" || v === "view") roleOf[g.r] = v;
+    else if (["wall", "floor", "sky", "glass", "view", "wall_item", "floor_item"].includes(v)) roleOf[g.r] = v;
   }
   // Small unnumbered bits (eyes, dots) join the shape they share the most outline with.
   const adj = neighbours();
@@ -1081,6 +1103,12 @@ function applyReading(ans) {
   opOf = new Uint8Array(regionCount).fill(255);
   // Glass and the view through a window both sit on the wall but let light through.
   for (let r = 0; r < regionCount; r++) if (roleOf[r] === "glass" || roleOf[r] === "view") { roleOf[r] = "wall"; opOf[r] = 25; }
+  // Thin items belong to the wall or desk but sit a little off it.
+  raisedOf = new Uint8Array(regionCount);
+  for (let r = 0; r < regionCount; r++) {
+    if (roleOf[r] === "wall_item") { roleOf[r] = "wall"; raisedOf[r] = 1; }
+    else if (roleOf[r] === "floor_item") { roleOf[r] = "floor"; raisedOf[r] = 1; }
+  }
   // Where the wall meets the desk (or the ground meets the sky): the straight line that best keeps
   // wall (or sky) above it and desk (or ground) below it, counting every pixel, so things standing
   // in front of the real edge don't throw it off.
@@ -1227,7 +1255,7 @@ function loadFile(file) {
   const url = URL.createObjectURL(file), img = new Image();
   img.onload = () => {
     URL.revokeObjectURL(url);
-    S.picks = []; S.nudge = {}; objNames = []; lastReading = null;
+    S.picks = []; S.nudge = {}; objNames = []; lastReading = null; raisedOf = new Uint8Array(0);
     S.outdoors = false; S.crease = { ax: 0, ay: 0.6, bx: 1, by: 0.6 }; S.horizon = -0.35;
     setTimeout(() => { setSource(img, img.naturalWidth, img.naturalHeight); readScene(); }, 20);
   };
@@ -1248,7 +1276,12 @@ function loadExample() {
   S.nudge = {}; S.outdoors = false;
   S.crease = { ax: 0, ay: 330 / 680, bx: 1, by: 352 / 680 }; S.horizon = -0.35;
   lastReading = null; readingState = "example";
+  raisedOf = new Uint8Array(0);
   setSource(c, c.width, c.height);
+  // The book lying on the desk and the picture frame on the wall have a little thickness.
+  raisedOf = new Uint8Array(regionCount);
+  [[500, 600], [110, 160]].forEach(([x, y]) => { const r = regionAt(x / 900, y / 680); if (r >= 0) raisedOf[r] = 1; });
+  texDirty = true;
   placeDefaultLight();
   setStatus(""); showReread(false); updateReadingPanel();
 }
