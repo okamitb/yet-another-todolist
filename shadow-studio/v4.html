@@ -156,6 +156,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid rgba(0,0,0,0.2); }
 .reading-box { display: flex; flex-direction: column; gap: 8px; }
 .swatches { display: flex; gap: 14px; flex-wrap: wrap; }
+.stage.fixing { cursor: pointer; }
 .swatch { display: inline-flex; align-items: center; gap: 6px; font-size: 0.88rem; }
 .swatch input { width: 38px; height: 30px; border: 1px solid var(--rule); border-radius: 6px; padding: 0; background: none; }
 .stage { cursor: crosshair; }
@@ -180,6 +181,12 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   <section class="stage-wrap">
     <div class="stage" id="stage">
       <canvas id="gl"></canvas>
+    </div>
+    <div class="pin-row" data-guide="1">
+      <div class="seg tap-mode" role="group" aria-label="What tapping the picture does" id="tapSeg">
+        <button type="button" data-fix="0">Move light</button>
+        <button type="button" data-fix="1">Fix shapes</button>
+      </div>
     </div>
     <p class="status" id="status" aria-live="polite"></p>
   </section>
@@ -225,6 +232,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
         <label class="swatch"><input type="color" id="colShadow"> Shadow</label>
         <label class="swatch" id="castSwatch"><input type="color" id="colCast"> Cast shadow</label>
       </div>
+      <label class="check" data-guide="1"><input id="tidy" type="checkbox" checked> Tidy up: one color per shape where it makes sense</label>
+      <div class="btn-row" data-guide="1"><button class="btn" id="clearFixes" type="button" hidden>Undo my fixes</button></div>
       <p class="note" data-guide="1"><b>Light</b>: facing the light and in its path. <b>Shadow</b>: turned away from the light, or out of its reach. <b>Cast shadow</b>: the light would land here, but something is in the way.</p>
     </div>
 
@@ -330,7 +339,7 @@ uniform vec3 uLC[4];
 uniform float uSz[4];
 uniform int uN;
 uniform float uAmbient, uReach, uSteps, uMode, uCompare, uTint, uSamples, uOut, uSeed;
-uniform float uGuide, uThr, uTones, uThick;
+uniform float uGuide, uThr, uTones, uThick, uClassOut;
 uniform vec3 uCL, uCS, uCD;
 uniform float uSun[4];
 uniform vec3 uCenter;
@@ -454,7 +463,10 @@ void main(){
   if (uCompare > 0.5) { gl_FragColor = vec4(uMode < 0.5 ? img.rgb : base, 1.0); return; }
   // Sky isn't lit by anything in the scene; show it as drawn.
   bool guide = uGuide > 0.5 && uTint < 0.5;
-  if (c0 > 2.5 && c0 < 3.5) { gl_FragColor = vec4(guide ? mix(uCL, vec3(0.06), line) : base, 1.0); return; }
+  if (c0 > 2.5 && c0 < 3.5) {
+    if (uClassOut > 0.5) { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); return; }
+    gl_FragColor = vec4(guide ? mix(uCL, vec3(0.06), line) : base, 1.0); return;
+  }
 
   // Surface normal from the 3D points of the neighbouring pixels (only those on the same surface).
   float cx1, cx0, cy1, cy0;
@@ -516,7 +528,10 @@ void main(){
 
   // Coloring guide: every spot is light, shadow (turned away / out of reach) or cast shadow (an object is in the way).
   if (guide) {
-    vec3 col = litS > uThr ? uCL : (uTones > 2.5 && reachS > uThr) ? uCD : uCS;
+    bool isLit = litS > uThr, isCast = !isLit && uTones > 2.5 && reachS > uThr;
+    // Tidy-up pass: write which of the three each pixel is (red = light, green = shadow, blue = cast shadow).
+    if (uClassOut > 0.5) { gl_FragColor = vec4(isLit ? 1.0 : 0.0, (!isLit && !isCast) ? 1.0 : 0.0, isCast ? 1.0 : 0.0, 1.0); return; }
+    vec3 col = isLit ? uCL : isCast ? uCD : uCS;
     gl_FragColor = vec4(mix(col, vec3(0.06), line), 1.0);
     return;
   }
@@ -550,7 +565,7 @@ function initGL() {
   gl.enableVertexAttribArray(a);
   gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
   ["uImg","uField","uObj","uProp","uSize","uF","uYh","uCx","uHc","uWD","uZmax","uWN","uObjZ","uObjT","uNObj","uL","uLC","uSz","uN",
-   "uAmbient","uReach","uSteps","uMode","uCompare","uTint","uSamples","uOut","uSun","uCenter","uSeed","uGuide","uThr","uTones","uThick","uCL","uCS","uCD"].forEach((n) => uni[n] = gl.getUniformLocation(prog, n));
+   "uAmbient","uReach","uSteps","uMode","uCompare","uTint","uSamples","uOut","uSun","uCenter","uSeed","uGuide","uThr","uTones","uThick","uClassOut","uCL","uCS","uCD"].forEach((n) => uni[n] = gl.getUniformLocation(prog, n));
   const mk = (filter) => {
     const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
@@ -589,6 +604,8 @@ function render() {
   gl.uniform1f(uni.uTint, S.tap === "lights" ? 0 : 1);
   gl.uniform1f(uni.uSamples, fast ? 1 : 4);
   gl.uniform1f(uni.uGuide, S.guide ? 1 : 0);
+  gl.uniform1f(uni.uClassOut, classPass ? 1 : 0);
+  if (classPass) { gl.uniform1f(uni.uSamples, 6); gl.uniform1f(uni.uSeed, 0.5); }
   gl.uniform1f(uni.uThick, 0.014 * sceneDepth());
   gl.uniform1f(uni.uThr, 0.01 + 0.7 * Math.pow(1 - S.balance, 2));
   gl.uniform1f(uni.uTones, S.tones);
@@ -596,7 +613,7 @@ function render() {
   // Each refinement pass uses a different pattern of points on the light and is blended into the
   // picture so far, so soft shadows smooth out over a second instead of looking grainy.
   gl.uniform1f(uni.uSeed, accum);
-  if (accum === 0) gl.disable(gl.BLEND);
+  if (accum === 0 || classPass) gl.disable(gl.BLEND);
   else { gl.enable(gl.BLEND); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); gl.blendColor(0, 0, 0, 1 / (accum + 1)); }
   [texImg, texField, texObj, texProp].forEach((t, k) => { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, t); });
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -859,8 +876,13 @@ const redraw = () => { dirty = true; };
 function loop() {
   if (objDirty) { objDirty = false; computeObjects(); texDirty = true; updateLight(); }
   if (texDirty) writeTextures();
-  if (dirty) { dirty = false; accum = 0; updateLight(); render(); accum = 1; placeHandle(); syncOutputs(); }
-  else if (!fast && accum > 0 && accum < 20) { render(); accum++; }
+  if (dirty) {
+    dirty = false; accum = 0; updateLight(); render(); accum = 1; placeHandle(); syncOutputs();
+    tidyPending = true; tidyAt = performance.now() + 120; showTidy(false);
+  } else if (tidyPending && !fast && performance.now() >= tidyAt) {
+    tidyPending = false;
+    if (tidyActive()) { classify(); tidy(); showTidy(true); }
+  } else if (!fast && accum > 0 && accum < 20 && !tidyShown) { render(); accum++; }
   requestAnimationFrame(loop);
 }
 
@@ -915,6 +937,128 @@ function syncOutputs() {
   $("ambientOut").textContent = S.ambient < 0.03 ? "none (black shadows)" : S.ambient < 0.15 ? "a little" : S.ambient < 0.35 ? "some" : "a lot";
 }
 
+/* ---------- Tidy up and fix shapes ----------
+   After the light settles, render once more writing light / shadow / cast shadow per pixel, read it back,
+   and repaint as clean flat fills: a shape that's mostly one kind becomes all that kind; a shape that's
+   genuinely split keeps a smoothed split with the scraps removed. Taps in "Fix shapes" override a shape. */
+let classPass = false, tidyPending = false, tidyAt = 0, tidyShown = false;
+let fbo = null, fboTex = null, fboW = 0, fboH = 0, classBuf = null, srcGray = null;
+let tidyKind = null;                 // per pixel: 0 light, 1 shadow, 2 cast shadow
+const fixes = new Map();             // shape -> kind the user picked
+const tidyCanvas = document.createElement("canvas");
+tidyCanvas.setAttribute("aria-hidden", "true");
+tidyCanvas.style.pointerEvents = "none"; tidyCanvas.hidden = true;
+stage.appendChild(tidyCanvas);
+S.fixMode = false;
+const tidyActive = () => S.guide && $("tidy").checked && S.tap !== "reading" && !!label && !!fieldBuf;
+function showTidy(on) { tidyShown = on && tidyActive(); tidyCanvas.hidden = !tidyShown; }
+
+function classify() {
+  if (!fbo || fboW !== W || fboH !== H) {
+    if (fbo) { gl.deleteFramebuffer(fbo); gl.deleteTexture(fboTex); }
+    fboTex = gl.createTexture(); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, fboTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex, 0);
+    fboW = W; fboH = H; classBuf = new Uint8Array(W * H * 4);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  classPass = true; render(); classPass = false;
+  gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, classBuf);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  // Smooth-looking lines for the final picture come from the photo itself.
+  const px = srcCanvas.getContext("2d").getImageData(0, 0, W, H).data;
+  srcGray = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) srcGray[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+}
+
+function tidy() {
+  if (!classBuf) return;
+  const N = W * H, raw = new Uint8Array(N);
+  for (let y = 0; y < H; y++) {                    // readPixels rows start at the bottom
+    const src = (H - 1 - y) * W;
+    for (let x = 0; x < W; x++) { const j = (src + x) * 4; raw[y * W + x] = classBuf[j] > 127 ? 0 : classBuf[j + 2] > 127 ? 2 : 1; }
+  }
+  // Smooth: each pixel takes the most common kind within a few pixels (blurs away speckle and ragged edges).
+  const R = 3, W1 = W + 1, ints = [0, 1, 2].map(() => new Int32Array(W1 * (H + 1)));
+  for (let k = 0; k < 3; k++) { const I = ints[k];
+    for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += raw[y * W + x] === k ? 1 : 0; I[(y + 1) * W1 + x + 1] = I[y * W1 + x + 1] + row; } } }
+  const smooth = new Uint8Array(N);
+  for (let y = 0; y < H; y++) { const y0 = Math.max(0, y - R), y1 = Math.min(H, y + R + 1);
+    for (let x = 0; x < W; x++) { const x0 = Math.max(0, x - R), x1 = Math.min(W, x + R + 1);
+      let best = raw[y * W + x], bn = -1;
+      for (let k = 0; k < 3; k++) { const I = ints[k], n = I[y1 * W1 + x1] - I[y0 * W1 + x1] - I[y1 * W1 + x0] + I[y0 * W1 + x0]; if (n > bn) { bn = n; best = k; } }
+      smooth[y * W + x] = best; } }
+  // Per shape: mostly one kind -> all that kind; otherwise keep the split but drop small scraps.
+  const cnt = new Int32Array(regionCount * 3), area = new Int32Array(regionCount);
+  for (let i = 0; i < N; i++) { const r = label[i]; if (r < 0) continue; cnt[r * 3 + raw[i]]++; area[r]++; }
+  const dom = new Uint8Array(regionCount), solid = new Uint8Array(regionCount);
+  const scrapPx = Math.round(W * H * 0.00025);   // about a fingertip's worth on the picture (~200px at 900x900)
+  for (let r = 0; r < regionCount; r++) {
+    const c = [cnt[r * 3], cnt[r * 3 + 1], cnt[r * 3 + 2]], m = Math.max(...c);
+    dom[r] = c.indexOf(m);
+    // Filled solid only when the other kinds add up to a small area (judged by size, not percentage,
+    // so a cast shadow on a big desk or a crescent on a small ball both survive).
+    solid[r] = fixes.has(r) || area[r] - m <= scrapPx || area[r] < 2 * scrapPx ? 1 : 0;
+    if (fixes.has(r)) dom[r] = fixes.get(r);
+  }
+  const out = new Uint8Array(N);
+  for (let i = 0; i < N; i++) { const r = label[i]; out[i] = r < 0 ? smooth[i] : solid[r] ? dom[r] : smooth[i]; }
+  // Scraps: connected bits inside a split shape smaller than 4% of the shape join the shape's main kind.
+  const seen = new Uint8Array(N), q = new Int32Array(N);
+  for (let s = 0; s < N; s++) {
+    const r = label[s]; if (r < 0 || solid[r] || seen[s]) continue;
+    const k = out[s]; let qh = 0, qt = 0; q[qt++] = s; seen[s] = 1;
+    while (qh < qt) { const i = q[qh++], x = i % W;
+      for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < N && !seen[j] && label[j] === r && out[j] === k) { seen[j] = 1; q[qt++] = j; } }
+    if (qt < scrapPx && k !== dom[r]) for (let n = 0; n < qt; n++) out[q[n]] = dom[r];
+  }
+  tidyKind = out;
+  paintTidy();
+}
+function paintTidy() {
+  if (!tidyKind) return;
+  tidyCanvas.width = W; tidyCanvas.height = H;
+  const x = tidyCanvas.getContext("2d"), img = x.createImageData(W, H), d = img.data;
+  const cols = [hexRGB(S.colLight), hexRGB(S.colShadow), hexRGB(S.tones > 2 ? S.colCast : S.colShadow)].map((c) => c.map((v) => v * 255));
+  // Ink comes from the drawing's own dark pixels, but only right next to the detected lines,
+  // so paper grain and shadows in the photo don't show through.
+  const nearLine = new Uint8Array(W * H);
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (lineMask[i]) { nearLine[i] = nearLine[i - 1] = nearLine[i + 1] = nearLine[i - W] = nearLine[i + W] = 1; } }
+  for (let i = 0; i < W * H; i++) {
+    const c = cols[tidyKind[i]];
+    const ink = lineMask[i] ? 1 : nearLine[i] ? Math.max(0, Math.min(1, (170 - srcGray[i]) / 90)) : 0;
+    d[i * 4] = c[0] * (1 - ink) + 15 * ink; d[i * 4 + 1] = c[1] * (1 - ink) + 15 * ink; d[i * 4 + 2] = c[2] * (1 - ink) + 15 * ink; d[i * 4 + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+}
+function fixShapeAt(u, v) {
+  if (u < 0 || v < 0 || u > 1 || v > 1 || !tidyKind) return;
+  const r = regionAt(u, v);
+  if (r < 0) { setStatus("That spot isn't inside a closed shape."); return; }
+  // What the shape mostly is now, then the next kind in the cycle.
+  const c = [0, 0, 0];
+  for (let i = 0; i < W * H; i++) if (label[i] === r) c[tidyKind[i]]++;
+  const now = fixes.has(r) ? fixes.get(r) : c.indexOf(Math.max(...c));
+  const order = S.tones > 2 ? [0, 1, 2] : [0, 1];
+  fixes.set(r, order[(order.indexOf(now) + 1) % order.length]);
+  setStatus(""); tidy(); showTidy(true); updateFixUI();
+}
+function setFixMode(on) {
+  S.fixMode = on;
+  document.querySelectorAll("#tapSeg button").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.fix === "1") === on)));
+  if (on && !$("tidy").checked) { $("tidy").checked = true; redraw(); }
+  stage.classList.toggle("fixing", on);
+  if (on) setStatus("Tap a shape to switch it between light, shadow and cast shadow.");
+  else if (/^Tap a shape/.test(statusEl.textContent)) setStatus("");
+}
+function updateFixUI() { $("clearFixes").hidden = fixes.size === 0 || !S.guide; }
+document.querySelectorAll("#tapSeg button").forEach((b) => b.addEventListener("click", () => setFixMode(b.dataset.fix === "1")));
+$("tidy").addEventListener("change", () => { if (!$("tidy").checked) setFixMode(false); redraw(); });
+$("clearFixes").addEventListener("click", () => { fixes.clear(); updateFixUI(); if (tidyShown) { tidy(); } });
+
 const handle = document.createElement("div"), glow = document.createElement("div");
 handle.className = "handle"; handle.setAttribute("aria-label", "Light"); handle.textContent = "";
 glow.className = "glow";
@@ -946,7 +1090,11 @@ handle.addEventListener("pointerdown", (ev) => {
   handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", up); handle.addEventListener("pointercancel", up);
 });
 handle.addEventListener("click", (e) => e.stopPropagation());
-stage.addEventListener("click", (ev) => { const [u, v] = stageToUV(ev); S.lights[0].u = u; S.lights[0].v = v; redraw(); });
+stage.addEventListener("click", (ev) => {
+  const [u, v] = stageToUV(ev);
+  if (S.fixMode) { fixShapeAt(u, v); return; }
+  S.lights[0].u = u; S.lights[0].v = v; redraw();
+});
 
 function bindSlider(id, key, after) {
   const el = $(id);
@@ -1213,11 +1361,13 @@ function updateReadingPanel() {
 { const el = $("balance"); el.value = S.balance;
   el.addEventListener("input", () => { S.balance = +el.value; redraw(); });
   el.addEventListener("pointerdown", startFast); el.addEventListener("change", endFast); }
-["colLight", "colShadow", "colCast"].forEach((id) => { const el = $(id); el.value = S[id]; el.addEventListener("input", () => { S[id] = el.value; redraw(); }); });
+["colLight", "colShadow", "colCast"].forEach((id) => { const el = $(id); el.value = S[id]; el.addEventListener("input", () => { S[id] = el.value; if (tidyShown) paintTidy(); redraw(); }); });
 function setView(guide) {
   S.guide = guide;
   document.querySelectorAll("#viewSeg button").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.view === "guide") === guide)));
   document.querySelectorAll("[data-guide]").forEach((el) => { el.hidden = (el.dataset.guide === "1") !== guide; });
+  if (!guide) setFixMode(false);
+  updateFixUI();
   redraw();
 }
 function setTones(n) {
@@ -1256,6 +1406,7 @@ function loadFile(file) {
   img.onload = () => {
     URL.revokeObjectURL(url);
     S.picks = []; S.nudge = {}; objNames = []; lastReading = null; raisedOf = new Uint8Array(0);
+    fixes.clear(); updateFixUI();
     S.outdoors = false; S.crease = { ax: 0, ay: 0.6, bx: 1, by: 0.6 }; S.horizon = -0.35;
     setTimeout(() => { setSource(img, img.naturalWidth, img.naturalHeight); readScene(); }, 20);
   };
@@ -1277,6 +1428,7 @@ function loadExample() {
   S.crease = { ax: 0, ay: 330 / 680, bx: 1, by: 352 / 680 }; S.horizon = -0.35;
   lastReading = null; readingState = "example";
   raisedOf = new Uint8Array(0);
+  fixes.clear(); updateFixUI();
   setSource(c, c.width, c.height);
   // The book lying on the desk and the picture frame on the wall have a little thickness.
   raisedOf = new Uint8Array(regionCount);
