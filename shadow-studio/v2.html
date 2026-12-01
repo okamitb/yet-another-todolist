@@ -1,0 +1,766 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Shadow Study 2</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: picture first (it is the work surface), controls stacked under it on phones, beside it on wide screens. */
+:root {
+  --bg: #eceef1;
+  --panel: #ffffff;
+  --fg: #1c2127;
+  --muted: #5b646e;
+  --rule: #d3d8de;
+  --accent: #e3a321;      /* lamp amber: lights and active things */
+  --accent-ink: #855700;  /* amber dark enough to read as text */
+  --margin-zone: #e2e5e9;
+  --font-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14171b; --panel: #1c2025; --fg: #e6e9ed; --muted: #9aa3ad; --rule: #2e343b;
+    --accent: #f0b43a; --accent-ink: #f0b43a; --margin-zone: #1a1e23; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14171b; --panel: #1c2025; --fg: #e6e9ed; --muted: #9aa3ad; --rule: #2e343b;
+  --accent: #f0b43a; --accent-ink: #f0b43a; --margin-zone: #1a1e23; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--fg);
+  font: 15px/1.5 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 12px 32px;
+}
+h1, h2 { font-family: var(--font-display); text-wrap: balance; margin: 0; }
+h1 { font-size: 1.45rem; letter-spacing: -0.01em; }
+h2 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-family: var(--font-body); font-weight: 600; }
+
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; max-width: 1200px; margin: 0 auto 12px; }
+.top p { margin: 2px 0 0; color: var(--muted); font-size: 0.9rem; }
+.btn {
+  font: 600 0.9rem var(--font-body); border-radius: 999px; padding: 10px 16px; cursor: pointer;
+  border: 1px solid var(--rule); background: var(--panel); color: var(--fg);
+  display: inline-flex; align-items: center; gap: 6px; min-height: 42px;
+  -webkit-user-select: none; user-select: none;
+}
+.btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.btn:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn:disabled { opacity: 0.45; cursor: default; }
+
+.layout { display: grid; gap: 16px; max-width: 1200px; margin: 0 auto; }
+@media (min-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr) 340px; align-items: start; } }
+
+.stage-wrap { min-width: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.stage {
+  position: relative; width: min(100%, calc(72vh * var(--ar, 1.3))); max-width: 100%;
+  aspect-ratio: var(--ar, 1.3);
+  background-color: var(--margin-zone);
+  background-image: radial-gradient(var(--rule) 1px, transparent 1px);
+  background-size: 14px 14px;
+  border-radius: var(--radius); overflow: hidden;
+}
+.stage canvas {
+  position: absolute; left: 9.677%; top: 9.677%; width: 80.645%; height: 80.645%;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.25); background: #fff;
+}
+.handle {
+  position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%;
+  border: 3px solid #1c2127; box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0,0,0,0.35);
+  display: grid; place-items: center; font: 700 13px var(--font-body); color: #1c2127;
+  touch-action: none; cursor: grab; z-index: 2;
+}
+.handle.sel { box-shadow: 0 0 0 2px #fff, 0 0 0 6px var(--accent), 0 2px 8px rgba(0,0,0,0.4); }
+.handle.behind { border-style: dashed; opacity: 0.75; }
+.glow {
+  position: absolute; border-radius: 50%; pointer-events: none; z-index: 1;
+  transform: translate(-50%, -50%);
+  border: 1.5px dashed rgba(255,255,255,0.9); outline: 1px dashed rgba(0,0,0,0.35);
+  mix-blend-mode: normal;
+}
+.handle:active { cursor: grabbing; }
+.stage-tools { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.hint { color: var(--muted); font-size: 0.85rem; text-align: center; margin: 0; max-width: 60ch; }
+.status { font-size: 0.85rem; color: var(--accent-ink); min-height: 1.3em; margin: 0; }
+
+.panel { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.group { display: flex; flex-direction: column; gap: 10px; }
+.group-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+.light {
+  border: 1px solid var(--rule); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; cursor: pointer;
+}
+.light.sel { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.light-head { display: flex; align-items: center; gap: 8px; }
+.light-head strong { flex: 1; font-weight: 600; }
+.dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #1c2127; display: grid; place-items: center; font: 700 11px var(--font-body); color: #1c2127; }
+.light-head input[type=color] { width: 36px; height: 30px; border: 1px solid var(--rule); border-radius: 6px; padding: 0; background: none; }
+.icon-btn { border: none; background: none; color: var(--muted); font-size: 1.3rem; line-height: 1; padding: 4px 8px; cursor: pointer; border-radius: 6px; }
+
+.field { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; }
+.field label { font-size: 0.88rem; }
+.field output { font-variant-numeric: tabular-nums; font-size: 0.82rem; color: var(--muted); }
+.field input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); height: 26px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+.seg button { border: none; background: none; color: var(--fg); font: 500 0.85rem var(--font-body); padding: 9px 4px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--rule); }
+.seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.check { display: flex; gap: 8px; align-items: center; font-size: 0.88rem; }
+.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.note { font-size: 0.84rem; color: var(--muted); margin: 0; }
+details summary { cursor: pointer; font-weight: 600; font-size: 0.88rem; }
+details[open] summary { margin-bottom: 10px; }
+.tips { margin: 0; padding-left: 1.1em; font-size: 0.86rem; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+.nogl { padding: 24px; text-align: center; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div>
+    <h1>Shadow Study</h1>
+    <p>Upload a coloring page, move the lights, and see where the shadows land.</p>
+  </div>
+  <label class="btn primary" for="file">Upload or take photo
+    <input id="file" type="file" accept="image/*" hidden>
+  </label>
+</header>
+
+<main class="layout">
+  <section class="stage-wrap">
+    <div class="stage" id="stage">
+      <canvas id="gl"></canvas>
+    </div>
+    <p class="status" id="status" aria-live="polite"></p>
+    <div class="stage-tools">
+      <button class="btn" id="compare" type="button">Hold to see original</button>
+      <button class="btn" id="sample" type="button">Load example page</button>
+    </div>
+    <p class="hint">Drag the numbered circles to move lights. Tap anywhere on the picture to move the selected light there. The dotted border is off the page, so lights can sit out there too.</p>
+  </section>
+
+  <aside class="panel">
+    <div class="group">
+      <div class="group-head">
+        <h2>Lights</h2>
+        <button class="btn" id="addLight" type="button">+ Add light</button>
+      </div>
+      <div id="lightList" class="group"></div>
+      <p class="note">Depth is measured against the shapes: 0 is the page, 1 is the top of the tallest shape. Between 0 and 1 the light sits down among the shapes. Below 0 it's behind everything and only lights the outlines.</p>
+      <div class="field">
+        <label for="ambient">Room light (fills shadows)</label><output id="ambientOut"></output>
+        <input id="ambient" type="range" min="0" max="0.8" step="0.01">
+      </div>
+    </div>
+
+    <div class="group">
+      <h2>Shape</h2>
+      <div class="field">
+        <label for="depth">Puffiness</label><output id="depthOut"></output>
+        <input id="depth" type="range" min="0" max="2.5" step="0.01">
+      </div>
+      <div class="field">
+        <label for="round">Roundness (low = rounder edges)</label><output id="roundOut"></output>
+        <input id="round" type="range" min="0.25" max="1" step="0.01">
+      </div>
+    </div>
+
+    <div class="group">
+      <h2>View</h2>
+      <div class="seg" role="group" aria-label="What to show">
+        <button type="button" data-mode="1" id="modeClean">Clean lines</button>
+        <button type="button" data-mode="0" id="modePhoto">Photo</button>
+        <button type="button" data-mode="2" id="modeShade">Shading only</button>
+      </div>
+      <div class="field">
+        <label for="steps">Tone steps</label><output id="stepsOut"></output>
+        <input id="steps" type="range" min="0" max="6" step="1">
+      </div>
+      <p class="note">Tone steps break the shading into a few flat values. 3 steps gives you light, midtone and shadow, which is a good way to plan before blending.</p>
+    </div>
+
+    <details>
+      <summary>Line detection (for phone photos)</summary>
+      <div class="group">
+        <div class="field">
+          <label for="sens">Line sensitivity</label><output id="sensOut"></output>
+          <input id="sens" type="range" min="5" max="70" step="1">
+        </div>
+        <div class="field">
+          <label for="gap">Close small gaps in lines</label><output id="gapOut"></output>
+          <input id="gap" type="range" min="0" max="8" step="1">
+        </div>
+        <div class="field">
+          <label for="smooth">Smoothness</label><output id="smoothOut"></output>
+          <input id="smooth" type="range" min="0" max="14" step="1">
+        </div>
+        <label class="check"><input id="flatBg" type="checkbox"> Keep the background flat</label>
+        <p class="note">If a shape looks flat or the background puffs up, the outline probably has a gap. Raise "Close small gaps". If paper texture shows up as lines, lower the sensitivity.</p>
+      </div>
+    </details>
+
+    <details>
+      <summary>What to look for</summary>
+      <ul class="tips">
+        <li>The side of a shape facing a light is brightest. The far side turns into the core shadow.</li>
+        <li>Cast shadows fall away from the light, onto whatever sits next to or under the shape.</li>
+        <li>Lower a light's depth to get long shadows. Raise it to get short ones.</li>
+        <li>A bigger light makes softer shadow edges, and the blur grows the farther the shadow falls from the shape.</li>
+        <li>Put a light behind the scene to see rim light: a bright outline on the edges facing it.</li>
+        <li>A second, dimmer light (a cool blue works well) acts like light bouncing back in from the room.</li>
+      </ul>
+    </details>
+  </aside>
+</main>
+
+<script>
+(() => {
+"use strict";
+const MAXDIM = 900, MARGIN = 0.12, MAXL = 4;
+const SPAN = 1 + 2 * MARGIN;
+const COLORS = ["#fff3dc", "#9cc4ff", "#ffb59e", "#c9f5c0"];
+
+const S = {
+  // v = depth in scene (slider value), r = light radius as a fraction of the image's long side
+  lights: [{ x: 0.12, y: 0.08, v: 2.6, i: 1.0, c: COLORS[0], r: 0.03 }],
+  sel: 0,
+  ambient: 0.22, depth: 0.9, round: 0.5,
+  mode: 1, steps: 0,
+  sens: 22, gap: 1, smooth: 5, flatBg: true,
+  compare: false,
+};
+
+const $ = (id) => document.getElementById(id);
+const stage = $("stage"), canvas = $("gl"), statusEl = $("status");
+let W = 0, H = 0, maxD = 1;
+let srcCanvas = document.createElement("canvas");
+let gl, prog, uni = {}, texImg, texField, dirty = true;
+
+/* ---------- WebGL ---------- */
+const VS = `attribute vec2 a; void main(){ gl_Position = vec4(a,0.0,1.0); }`;
+const FS = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform sampler2D uImg, uField;
+uniform vec2 uSize;
+uniform float uDepth, uRound, uR, uAmbient, uMaxH, uMarch, uSteps, uMode, uCompare, uUnit;
+uniform vec4 uL[4];
+uniform vec3 uC[4];
+uniform float uSz[4];
+uniform int uN;
+
+float H(vec2 p){
+  if (p.x < 0.0 || p.y < 0.0 || p.x >= uSize.x || p.y >= uSize.y) return 0.0;
+  vec4 t = texture2D(uField, (floor(p) + 0.5) / uSize);
+  float d = (t.r * 65280.0 + t.g * 255.0) / 32.0;
+  if (d <= 0.0) return 0.0;
+  return uDepth * uR * pow(d / uR, uRound);
+}
+
+void main(){
+  vec2 p = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);
+  vec2 uv = p / uSize;
+  vec4 img = texture2D(uImg, uv);
+  float line = texture2D(uField, uv).a;
+  vec3 base;
+  if (uMode < 0.5) base = img.rgb;
+  else if (uMode < 1.5) base = mix(vec3(1.0), vec3(0.08), line);
+  else base = mix(vec3(1.0), vec3(0.55), line);
+  if (uCompare > 0.5) { gl_FragColor = vec4(uMode < 0.5 ? img.rgb : base, 1.0); return; }
+
+  float h = H(p);
+  float hx = (H(p + vec2(1.0, 0.0)) - H(p - vec2(1.0, 0.0))) * 0.5;
+  float hy = (H(p + vec2(0.0, 1.0)) - H(p - vec2(0.0, 1.0))) * 0.5;
+  vec3 N = normalize(vec3(-hx, -hy, 1.0));
+
+  vec3 acc = vec3(uAmbient);
+  for (int i = 0; i < 4; i++) {
+    if (i >= uN) break;
+    vec4 L = uL[i];
+    float rad = uSz[i];
+    if (L.z < 0.0) {
+      // Behind the scene: light only catches the edges that face it (rim light).
+      vec2 dxy = L.xy - p;
+      float dl = length(dxy);
+      float edge = clamp((1.0 - N.z) * 2.2, 0.0, 1.0);
+      float nl = length(N.xy);
+      float facing = (nl > 1e-4 && dl > 1.0) ? max(dot(N.xy / nl, dxy / dl), 0.0) : 1.0;
+      facing = mix(1.0, facing, clamp(dl / (uUnit * 4.0 + rad * 2.0), 0.0, 1.0));
+      float k = mix(2.6, 0.8, clamp(rad / (uUnit * 3.0), 0.0, 1.0));
+      float fall = 1.0 / (1.0 - L.z / (uUnit * 3.0));
+      acc += uC[i] * L.w * 2.2 * pow(edge, k) * facing * fall;
+      continue;
+    }
+    vec3 P = vec3(p, h + 0.5);
+    vec3 D = L.xyz - P;
+    float dist = length(D);
+    // Angular radius of the light as seen from this point: bigger = softer.
+    float a = max(rad, 0.4) / max(dist, 1.0);
+    float w = min(a, 0.5);
+    float diff = clamp((dot(N, D / dist) + w) / (1.0 + w), 0.0, 1.0);
+    float sh = 1.0;
+    float d2 = length(D.xy);
+    if (diff > 0.0 && d2 > 1.0) {
+      vec3 dir = D / d2;
+      float maxS = min(d2, uMarch);
+      for (int j = 0; j < 44; j++) {
+        float t = float(j + 1) / 44.0;
+        float s = 1.0 + (maxS - 1.0) * t * t;
+        vec3 q = P + dir * s;
+        if (q.z > uMaxH + rad) break;
+        float dz = q.z - H(q.xy);
+        // How much of the light's disc this occluder covers (0.5 = half).
+        float slope = dz / (s * length(vec3(1.0, 0.0, dir.z)));
+        sh = min(sh, clamp(0.5 + 0.5 * slope / a, 0.0, 1.0));
+        if (sh <= 0.001) break;
+      }
+    }
+    acc += uC[i] * L.w * diff * sh;
+  }
+
+  if (uSteps > 1.5) {
+    float lum = dot(acc, vec3(0.299, 0.587, 0.114));
+    float q = floor(clamp(lum, 0.0, 0.999) * uSteps) / (uSteps - 1.0);
+    acc = lum > 0.001 ? acc * (q / lum) : vec3(0.0);
+  }
+  gl_FragColor = vec4(clamp(base * acc, 0.0, 1.0), 1.0);
+}`;
+
+function initGL() {
+  gl = canvas.getContext("webgl", { antialias: false, premultipliedAlpha: false });
+  if (!gl) return false;
+  const sh = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const a = gl.getAttribLocation(prog, "a");
+  gl.enableVertexAttribArray(a);
+  gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+  ["uImg","uField","uSize","uDepth","uRound","uR","uAmbient","uMaxH","uMarch","uSteps","uMode","uCompare","uUnit","uL","uC","uSz","uN"]
+    .forEach((n) => uni[n] = gl.getUniformLocation(prog, n));
+  const mk = (filter) => {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  };
+  texImg = mk(gl.LINEAR); texField = mk(gl.NEAREST);
+  gl.uniform1i(uni.uImg, 0); gl.uniform1i(uni.uField, 1);
+  return true;
+}
+
+function render() {
+  if (!gl || !W) return;
+  const M = Math.max(W, H), R = 0.05 * M, unit = sceneUnit();
+  gl.viewport(0, 0, W, H);
+  gl.uniform1f(uni.uUnit, unit);
+  gl.uniform2f(uni.uSize, W, H);
+  gl.uniform1f(uni.uDepth, S.depth);
+  gl.uniform1f(uni.uRound, S.round);
+  gl.uniform1f(uni.uR, R);
+  gl.uniform1f(uni.uAmbient, S.ambient);
+  gl.uniform1f(uni.uMaxH, tallest() + 1);
+  gl.uniform1f(uni.uMarch, 0.6 * M);
+  gl.uniform1f(uni.uSteps, S.steps);
+  gl.uniform1f(uni.uMode, S.mode);
+  gl.uniform1f(uni.uCompare, S.compare ? 1 : 0);
+  const L = new Float32Array(16), C = new Float32Array(12), Z = new Float32Array(4);
+  S.lights.forEach((l, k) => {
+    L.set([l.x * W, l.y * H, depthToT(l.v) * unit, l.i], k * 4);
+    C.set(hexRGB(l.c), k * 3);
+    Z[k] = l.r * M;
+  });
+  gl.uniform4fv(uni.uL, L); gl.uniform3fv(uni.uC, C); gl.uniform1fv(uni.uSz, Z);
+  gl.uniform1i(uni.uN, S.lights.length);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texImg);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texField);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+// Height of the tallest shape, in pixels.
+function tallest() { const R = 0.05 * Math.max(W, H); return S.depth * R * Math.pow(maxD / R, S.round); }
+// One "scene unit" = height of the tallest shape (with a floor so flat scenes still work).
+function sceneUnit() { return Math.max(tallest(), 0.03 * Math.max(W, H)); }
+// Slider value -> depth in scene units. Linear up to 1 (the tops), then stretches so the top of the slider is well overhead.
+function depthToT(v) { return v <= 1 ? v : 1 + 2.7 * (v - 1) * (v - 1); }
+function depthLabel(v) {
+  const t = depthToT(v);
+  if (v < 0) return "behind the scene";
+  if (v < 0.9) return "among the shapes (" + t.toFixed(2) + ")";
+  if (v <= 1.1) return "level with the tops";
+  return t.toFixed(1) + "× shape height";
+}
+function sizeLabel(r) { return r < 0.005 ? "pinpoint" : r < 0.03 ? "small" : r < 0.08 ? "medium" : r < 0.14 ? "large" : "huge"; }
+function loop() { if (dirty) { dirty = false; render(); } requestAnimationFrame(loop); }
+const redraw = () => { dirty = true; };
+function hexRGB(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
+
+/* ---------- Image processing: lines -> distance field ---------- */
+const INF = 1e20;
+function edt1d(f, n, d, v, z) {
+  let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+  for (let q = 1; q < n; q++) {
+    let s;
+    while (true) {
+      s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+      if (s <= z[k]) { k--; if (k < 0) { k = 0; break; } } else break;
+    }
+    k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+  }
+  k = 0;
+  for (let q = 0; q < n; q++) {
+    while (z[k + 1] < q) k++;
+    const dq = q - v[k]; d[q] = dq * dq + f[v[k]];
+  }
+}
+function edt(grid, w, h) {
+  const n = Math.max(w, h);
+  const f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) f[y] = grid[y * w + x];
+    edt1d(f, h, d, v, z);
+    for (let y = 0; y < h; y++) grid[y * w + x] = d[y];
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) f[x] = grid[y * w + x];
+    edt1d(f, w, d, v, z);
+    for (let x = 0; x < w; x++) grid[y * w + x] = Math.sqrt(d[x]);
+  }
+}
+function boxBlur(a, w, h, r) {
+  if (r < 1) return;
+  const tmp = new Float32Array(a.length), win = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    const o = y * w; let s = 0;
+    for (let x = -r; x <= r; x++) s += a[o + Math.min(w - 1, Math.max(0, x))];
+    for (let x = 0; x < w; x++) {
+      tmp[o + x] = s / win;
+      s += a[o + Math.min(w - 1, x + r + 1)] - a[o + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let y = -r; y <= r; y++) s += tmp[Math.min(h - 1, Math.max(0, y)) * w + x];
+    for (let y = 0; y < h; y++) {
+      a[y * w + x] = s / win;
+      s += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
+    }
+  }
+}
+
+function processImage() {
+  const N = W * H;
+  const px = srcCanvas.getContext("2d").getImageData(0, 0, W, H).data;
+  const gray = new Float32Array(N);
+  for (let i = 0; i < N; i++) gray[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+
+  // Adaptive threshold: a pixel is a line if it's darker than its neighborhood.
+  const W1 = W + 1, I = new Float64Array(W1 * (H + 1));
+  for (let y = 0; y < H; y++) {
+    let row = 0;
+    for (let x = 0; x < W; x++) { row += gray[y * W + x]; I[(y + 1) * W1 + x + 1] = I[y * W1 + x + 1] + row; }
+  }
+  const r = Math.max(8, Math.round(Math.max(W, H) / 35));
+  const line = new Uint8Array(N);
+  for (let y = 0; y < H; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+    for (let x = 0; x < W; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(W, x + r + 1);
+      const sum = I[y1 * W1 + x1] - I[y0 * W1 + x1] - I[y1 * W1 + x0] + I[y0 * W1 + x0];
+      const mean = sum / ((x1 - x0) * (y1 - y0));
+      const g = gray[y * W + x];
+      line[y * W + x] = (g < mean - S.sens || g < 45) ? 1 : 0;
+    }
+  }
+  // Drop tiny specks (paper grain) in a 3x3 neighborhood.
+  const clean = new Uint8Array(N);
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x; if (!line[i]) continue;
+    let c = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) c += line[i + dy * W + dx];
+    clean[i] = c >= 3 ? 1 : 0;
+  }
+
+  // Distance from every pixel to the nearest line.
+  const dist = new Float64Array(N);
+  for (let i = 0; i < N; i++) dist[i] = clean[i] ? 0 : INF;
+  edt(dist, W, H);
+  const g = S.gap;
+  const wall = new Uint8Array(N);
+  for (let i = 0; i < N; i++) wall[i] = dist[i] <= g ? 1 : 0;
+
+  // Background = open area connected to the image border.
+  const bg = new Uint8Array(N);
+  if (S.flatBg) {
+    const q = new Int32Array(N); let qh = 0, qt = 0;
+    const push = (i) => { if (!wall[i] && !bg[i]) { bg[i] = 1; q[qt++] = i; } };
+    for (let x = 0; x < W; x++) { push(x); push((H - 1) * W + x); }
+    for (let y = 0; y < H; y++) { push(y * W); push(y * W + W - 1); }
+    while (qh < qt) {
+      const i = q[qh++], x = i % W;
+      if (x > 0) push(i - 1); if (x < W - 1) push(i + 1);
+      if (i >= W) push(i - W); if (i < N - W) push(i + W);
+    }
+  }
+
+  const d = new Float32Array(N);
+  for (let i = 0; i < N; i++) d[i] = (wall[i] || bg[i]) ? 0 : dist[i] - g;
+  for (let p = 0; p < 3; p++) {
+    boxBlur(d, W, H, S.smooth);
+    for (let i = 0; i < N; i++) if (wall[i] || bg[i]) d[i] = 0;
+  }
+
+  const out = new Uint8Array(N * 4);
+  maxD = 1;
+  for (let i = 0; i < N; i++) {
+    const v = Math.min(65535, Math.round(d[i] * 32));
+    if (d[i] > maxD) maxD = d[i];
+    out[i * 4] = v >> 8; out[i * 4 + 1] = v & 255; out[i * 4 + 2] = 0; out[i * 4 + 3] = clean[i] ? 255 : 0;
+  }
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texField);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, out);
+}
+
+let procTimer = 0;
+function reprocess(delay = 120) {
+  clearTimeout(procTimer);
+  statusEl.textContent = "Working out the shapes…";
+  procTimer = setTimeout(() => {
+    const t0 = performance.now();
+    try { processImage(); statusEl.textContent = ""; }
+    catch (e) { statusEl.textContent = "Couldn't read that image. Try a different photo."; console.error(e); }
+    redraw();
+    void t0;
+  }, delay);
+}
+
+function setSource(drawable, sw, sh) {
+  const k = Math.min(1, MAXDIM / Math.max(sw, sh));
+  W = Math.max(2, Math.round(sw * k)); H = Math.max(2, Math.round(sh * k));
+  srcCanvas.width = W; srcCanvas.height = H;
+  const cx = srcCanvas.getContext("2d", { willReadFrequently: true });
+  cx.fillStyle = "#fff"; cx.fillRect(0, 0, W, H);
+  cx.drawImage(drawable, 0, 0, W, H);
+  canvas.width = W; canvas.height = H;
+  stage.style.setProperty("--ar", (W / H).toFixed(4));
+  handles.forEach((_, j) => placeHandle(j));
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texImg);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvas);
+  reprocess(30);
+}
+
+function loadFile(file) {
+  if (!file || !file.type.startsWith("image/")) { statusEl.textContent = "That file isn't an image."; return; }
+  statusEl.textContent = "Loading photo…";
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => { setSource(img, img.naturalWidth, img.naturalHeight); URL.revokeObjectURL(url); };
+  img.onerror = () => { statusEl.textContent = "Couldn't open that image. JPG or PNG work best."; };
+  img.src = url;
+}
+
+/* ---------- Example coloring page ---------- */
+function examplePage() {
+  const c = document.createElement("canvas"); c.width = 900; c.height = 680;
+  const x = c.getContext("2d");
+  x.fillStyle = "#fff"; x.fillRect(0, 0, 900, 680);
+  x.strokeStyle = "#111"; x.lineWidth = 5; x.lineJoin = "round"; x.lineCap = "round";
+  const shape = (fn) => { x.beginPath(); fn(); x.fillStyle = "#fff"; x.fill(); x.stroke(); };
+  // Flower: stem, leaves, petals, center
+  shape(() => { x.moveTo(250, 640); x.bezierCurveTo(240, 520, 270, 420, 255, 330); x.lineTo(275, 330); x.bezierCurveTo(290, 430, 262, 520, 272, 640); x.closePath(); });
+  shape(() => { x.moveTo(258, 520); x.bezierCurveTo(180, 470, 120, 500, 110, 540); x.bezierCurveTo(170, 570, 220, 560, 258, 535); x.closePath(); });
+  shape(() => { x.moveTo(270, 470); x.bezierCurveTo(330, 410, 400, 420, 415, 450); x.bezierCurveTo(370, 500, 310, 500, 270, 488); x.closePath(); });
+  for (let k = 0; k < 7; k++) {
+    const a = k / 7 * Math.PI * 2 - Math.PI / 2;
+    shape(() => x.ellipse(265 + Math.cos(a) * 82, 250 + Math.sin(a) * 82, 70, 42, a, 0, Math.PI * 2));
+  }
+  shape(() => x.arc(265, 250, 58, 0, Math.PI * 2));
+  // Star
+  shape(() => { for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2 - Math.PI / 2, r = k % 2 ? 62 : 140; x.lineTo(690 + Math.cos(a) * r, 190 + Math.sin(a) * r); } x.closePath(); });
+  // Heart
+  shape(() => { x.moveTo(640, 620); x.bezierCurveTo(520, 540, 500, 460, 560, 430); x.bezierCurveTo(600, 410, 635, 430, 640, 465); x.bezierCurveTo(645, 430, 680, 410, 720, 430); x.bezierCurveTo(780, 460, 760, 540, 640, 620); x.closePath(); });
+  // Ball with a stripe
+  shape(() => x.arc(790, 560, 70, 0, Math.PI * 2));
+  x.beginPath(); x.moveTo(722, 545); x.bezierCurveTo(760, 585, 820, 585, 858, 545); x.stroke();
+  return c;
+}
+
+/* ---------- Light handles and list ---------- */
+const handles = [], glows = [];
+function placeHandle(k) {
+  const l = S.lights[k], el = handles[k], g = glows[k];
+  const left = ((l.x + MARGIN) / SPAN * 100) + "%", top = ((l.y + MARGIN) / SPAN * 100) + "%";
+  el.style.left = left; el.style.top = top;
+  el.style.background = l.c;
+  // Handles get bigger as the light comes toward you and dashed when it's behind the scene.
+  el.style.transform = "scale(" + (l.v < 0 ? 0.8 : 0.8 + 0.12 * Math.min(l.v, 4)).toFixed(2) + ")";
+  el.classList.toggle("behind", l.v < 0);
+  el.classList.toggle("sel", k === S.sel);
+  // Ring showing the light's actual size on the picture.
+  const M = Math.max(W, H) || 1;
+  g.hidden = l.r < 0.004;
+  g.style.left = left; g.style.top = top;
+  g.style.width = (2 * l.r * M / (W || 1) / SPAN * 100) + "%";
+  g.style.height = (2 * l.r * M / (H || 1) / SPAN * 100) + "%";
+  g.style.background = "radial-gradient(circle, " + l.c + "88 0%, " + l.c + "33 65%, " + l.c + "00 100%)";
+}
+function stageToUV(ev) {
+  const r = stage.getBoundingClientRect();
+  const clamp = (v) => Math.min(1 + MARGIN, Math.max(-MARGIN, v));
+  return [clamp((ev.clientX - r.left) / r.width * SPAN - MARGIN), clamp((ev.clientY - r.top) / r.height * SPAN - MARGIN)];
+}
+function buildHandles() {
+  handles.forEach((h) => h.remove()); handles.length = 0;
+  glows.forEach((g) => g.remove()); glows.length = 0;
+  S.lights.forEach((l, k) => {
+    const glow = document.createElement("div");
+    glow.className = "glow"; stage.appendChild(glow); glows.push(glow);
+    const el = document.createElement("div");
+    el.className = "handle"; el.textContent = k + 1;
+    el.setAttribute("aria-label", "Light " + (k + 1));
+    el.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      el.setPointerCapture(ev.pointerId); selectLight(k);
+      const move = (e) => { const [u, v] = stageToUV(e); l.x = u; l.y = v; placeHandle(k); redraw(); };
+      const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
+      el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+    });
+    el.addEventListener("click", (e) => e.stopPropagation());
+    stage.appendChild(el); handles.push(el); placeHandle(k);
+  });
+}
+stage.addEventListener("click", (ev) => {
+  const l = S.lights[S.sel]; if (!l) return;
+  const [u, v] = stageToUV(ev); l.x = u; l.y = v; placeHandle(S.sel); redraw();
+});
+
+function selectLight(k) {
+  S.sel = k;
+  handles.forEach((_, j) => placeHandle(j));
+  document.querySelectorAll(".light").forEach((el, j) => el.classList.toggle("sel", j === k));
+}
+
+function sliderRow(id, label, min, max, step, val, fmt, on) {
+  const wrap = document.createElement("div"); wrap.className = "field";
+  wrap.innerHTML = `<label for="${id}">${label}</label><output id="${id}Out"></output><input id="${id}" type="range" min="${min}" max="${max}" step="${step}">`;
+  const input = wrap.querySelector("input"), out = wrap.querySelector("output");
+  input.value = val; out.textContent = fmt(+val);
+  input.addEventListener("input", () => { out.textContent = fmt(+input.value); on(+input.value); });
+  return wrap;
+}
+
+function buildLightList() {
+  const list = $("lightList"); list.innerHTML = "";
+  S.lights.forEach((l, k) => {
+    const card = document.createElement("div");
+    card.className = "light" + (k === S.sel ? " sel" : "");
+    const head = document.createElement("div"); head.className = "light-head";
+    head.innerHTML = `<span class="dot" style="background:${l.c}">${k + 1}</span><strong>Light ${k + 1}</strong>`;
+    const color = document.createElement("input");
+    color.type = "color"; color.value = l.c; color.id = "lightColor" + k; color.setAttribute("aria-label", "Light " + (k + 1) + " color");
+    color.addEventListener("input", () => { l.c = color.value; head.querySelector(".dot").style.background = l.c; placeHandle(k); redraw(); });
+    head.appendChild(color);
+    if (S.lights.length > 1) {
+      const rm = document.createElement("button");
+      rm.type = "button"; rm.className = "icon-btn"; rm.textContent = "×"; rm.setAttribute("aria-label", "Remove light " + (k + 1));
+      rm.addEventListener("click", (e) => { e.stopPropagation(); S.lights.splice(k, 1); S.sel = Math.min(S.sel, S.lights.length - 1); rebuildLights(); redraw(); });
+      head.appendChild(rm);
+    }
+    card.appendChild(head);
+    card.appendChild(sliderRow("lightInt" + k, "Brightness", 0, 2, 0.01, l.i, (v) => Math.round(v * 100) + "%", (v) => { l.i = v; redraw(); }));
+    card.appendChild(sliderRow("lightSize" + k, "Size (bigger = softer shadows)", 0, 0.2, 0.002, l.r, sizeLabel, (v) => { l.r = v; placeHandle(k); redraw(); }));
+    card.appendChild(sliderRow("lightDepth" + k, "Depth in scene", -1, 4, 0.01, l.v, depthLabel, (v) => { l.v = v; placeHandle(k); redraw(); }));
+    card.addEventListener("pointerdown", () => { if (S.sel !== k) selectLight(k); });
+    list.appendChild(card);
+  });
+  $("addLight").disabled = S.lights.length >= MAXL;
+}
+function rebuildLights() { buildHandles(); buildLightList(); }
+
+$("addLight").addEventListener("click", () => {
+  if (S.lights.length >= MAXL) return;
+  const spots = [[0.12, 0.08], [0.95, 0.15], [0.9, 0.95], [0.05, 0.9]];
+  const k = S.lights.length;
+  S.lights.push({ x: spots[k][0], y: spots[k][1], v: 2.2, i: 0.5, c: COLORS[k], r: 0.05 });
+  S.sel = k; rebuildLights(); redraw();
+});
+
+/* ---------- Global controls ---------- */
+function bindRange(id, key, fmt, after) {
+  const el = $(id), out = $(id + "Out");
+  el.value = S[key]; out.textContent = fmt(S[key]);
+  el.addEventListener("input", () => { S[key] = +el.value; out.textContent = fmt(S[key]); after(); });
+}
+const pct = (v) => Math.round(v * 100) + "%";
+bindRange("ambient", "ambient", pct, redraw);
+bindRange("depth", "depth", (v) => v.toFixed(2), redraw);
+bindRange("round", "round", (v) => v.toFixed(2), redraw);
+bindRange("steps", "steps", (v) => v < 2 ? "smooth" : v + " tones", redraw);
+bindRange("sens", "sens", (v) => String(v), () => reprocess());
+bindRange("gap", "gap", (v) => v + " px", () => reprocess());
+bindRange("smooth", "smooth", (v) => String(v), () => reprocess());
+$("flatBg").checked = S.flatBg;
+$("flatBg").addEventListener("change", (e) => { S.flatBg = e.target.checked; reprocess(); });
+
+const modeBtns = document.querySelectorAll(".seg button");
+function setMode(m) { S.mode = m; modeBtns.forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.mode === m))); redraw(); }
+modeBtns.forEach((b) => b.addEventListener("click", () => setMode(+b.dataset.mode)));
+
+const cmp = $("compare");
+const cmpOn = (e) => { e.preventDefault(); S.compare = true; redraw(); };
+const cmpOff = () => { if (S.compare) { S.compare = false; redraw(); } };
+cmp.addEventListener("pointerdown", cmpOn);
+["pointerup", "pointerleave", "pointercancel"].forEach((t) => cmp.addEventListener(t, cmpOff));
+cmp.addEventListener("keydown", (e) => { if (e.key === " " || e.key === "Enter") cmpOn(e); });
+cmp.addEventListener("keyup", cmpOff);
+cmp.addEventListener("contextmenu", (e) => e.preventDefault());
+
+$("file").addEventListener("change", (e) => { const f = e.target.files[0]; if (f) { setMode(0 === S.mode ? 0 : 1); loadFile(f); } e.target.value = ""; });
+$("sample").addEventListener("click", () => { const c = examplePage(); setSource(c, c.width, c.height); });
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+document.addEventListener("paste", (e) => { const it = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/")); if (it) loadFile(it.getAsFile()); });
+
+/* ---------- Start ---------- */
+try {
+  if (!initGL()) throw new Error("no webgl");
+} catch (e) {
+  console.error(e);
+  stage.innerHTML = '<p class="nogl">This browser can\'t run the 3D lighting (WebGL is off or unsupported). Try Chrome or Safari.</p>';
+  return;
+}
+setMode(S.mode);
+rebuildLights();
+const ex = examplePage(); setSource(ex, ex.width, ex.height);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
