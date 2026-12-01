@@ -201,7 +201,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 
     <div class="group" id="layersGroup">
       <div class="group-head">
-        <h2>Layers</h2>
+        <h2>Layers and see-through</h2>
         <button class="btn" id="resetLayers" type="button">Flatten all</button>
       </div>
       <p class="note">1. Tap "Select shapes" under the picture. 2. Tap shapes to select them, or drag your finger across the picture to grab lots at once. 3. Pick the layer to put them on. Higher numbers sit closer to you.</p>
@@ -219,6 +219,11 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
         <button type="button" data-layer="4">4</button>
         <button type="button" data-layer="5">5</button>
       </div>
+      <div class="field">
+        <label for="seeThrough">Light through selected shapes</label><output id="seeThroughOut">solid</output>
+        <input id="seeThrough" type="range" min="0" max="1" step="0.01" value="0">
+      </div>
+      <p class="note">See-through shapes cast lighter shadows, and overlapping ones stack. Put a light behind or under one and it glows. While selecting, see-through shapes show a checkerboard.</p>
       <div class="field">
         <label for="layerStep">Space between layers</label><output id="layerStepOut"></output>
         <input id="layerStep" type="range" min="0" max="3" step="0.01">
@@ -279,6 +284,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
         <li>Lower a light's depth to get long shadows. Raise it to get short ones.</li>
         <li>A bigger light makes softer shadow edges, and the blur grows the farther the shadow falls from the shape.</li>
         <li>Put a light behind the scene to see rim light: a bright outline on the edges facing it.</li>
+        <li>See-through things (glass, thin fabric, leaves, petals) cast lighter shadows, and glow when the light is behind them.</li>
         <li>A second, dimmer light (a cool blue works well) acts like light bouncing back in from the room.</li>
       </ul>
     </details>
@@ -309,9 +315,9 @@ const $ = (id) => document.getElementById(id);
 const stage = $("stage"), canvas = $("gl"), statusEl = $("status");
 let W = 0, H = 0, maxD = 1, topLayer = 0;
 let label = null, regionCount = 0, field = null, fieldDirty = false;
-let regionRep = new Int32Array(0), layerOf = new Uint8Array(0), selected = new Uint8Array(0), usedLayers = new Set([0]);
+let regionRep = new Int32Array(0), layerOf = new Uint8Array(0), opOf = new Uint8Array(0), propBuf = null, selected = new Uint8Array(0), usedLayers = new Set([0]);
 let srcCanvas = document.createElement("canvas");
-let gl, prog, uni = {}, texImg, texField, dirty = true;
+let gl, prog, uni = {}, texImg, texField, texProp, dirty = true;
 
 /* ---------- WebGL ---------- */
 const VS = `attribute vec2 a; void main(){ gl_Position = vec4(a,0.0,1.0); }`;
@@ -321,7 +327,7 @@ precision highp float;
 #else
 precision mediump float;
 #endif
-uniform sampler2D uImg, uField;
+uniform sampler2D uImg, uField, uProp;
 uniform vec2 uSize;
 uniform float uDepth, uRound, uR, uAmbient, uMaxH, uMarch, uSteps, uMode, uCompare, uUnit, uLayerStep, uShowLayers;
 uniform vec4 uL[4];
@@ -336,6 +342,19 @@ float H(vec2 p){
   float d = (t.r * 65280.0 + t.g * 255.0) / 32.0;
   if (d <= 0.0) return base;
   return base + uDepth * uR * pow(d / uR, uRound);
+}
+
+// How solid the shape at p is (1 = blocks all light, 0 = fully clear).
+float OP(vec2 p){
+  if (p.x < 0.0 || p.y < 0.0 || p.x >= uSize.x || p.y >= uSize.y) return 1.0;
+  return texture2D(uProp, (floor(p) + 0.5) / uSize).r;
+}
+// Identifies which "kind" of occluder a sample hit (layer + opacity), so one shape
+// is counted once but separate see-through shapes multiply their shadows together.
+float KEY(vec2 p, float op){
+  if (p.x < 0.0 || p.y < 0.0 || p.x >= uSize.x || p.y >= uSize.y) return -1.0;
+  float lay = mod(floor(texture2D(uField, (floor(p) + 0.5) / uSize).b * 255.0 + 0.5), 128.0);
+  return lay * 256.0 + floor(op * 255.0 + 0.5);
 }
 
 void main(){
@@ -354,6 +373,12 @@ void main(){
       vec3 tint = 0.55 + 0.45 * cos(6.2832 * (lay * 0.19 + vec3(0.0, 0.33, 0.67)));
       base *= mix(vec3(1.0), tint, 0.55);
     }
+    float opv = texture2D(uProp, uv).r;
+    if (opv < 0.995) {
+      // See-through shapes: a checkerboard that gets stronger the clearer the shape is.
+      float chk = mod(floor(p.x / 8.0) + floor(p.y / 8.0), 2.0);
+      base = mix(base, base * (0.75 + 0.25 * chk), 1.0 - opv);
+    }
     if (raw >= 127.5) {
       // Selected shapes: diagonal amber stripes so they read clearly over any layer tint.
       float stripe = step(0.5, fract((p.x + p.y) / 14.0));
@@ -366,6 +391,7 @@ void main(){
   float hx = (H(p + vec2(1.0, 0.0)) - H(p - vec2(1.0, 0.0))) * 0.5;
   float hy = (H(p + vec2(0.0, 1.0)) - H(p - vec2(0.0, 1.0))) * 0.5;
   vec3 N = normalize(vec3(-hx, -hy, 1.0));
+  float clear = 1.0 - OP(p);  // how see-through this pixel's own shape is
 
   vec3 acc = vec3(uAmbient);
   for (int i = 0; i < 4; i++) {
@@ -383,6 +409,9 @@ void main(){
       float k = mix(2.6, 0.8, clamp(rad / (uUnit * 3.0), 0.0, 1.0));
       float fall = 1.0 / (1.0 - L.z / (uUnit * 3.0));
       acc += uC[i] * L.w * 2.2 * pow(edge, k) * facing * fall;
+      // See-through shapes let the backlight shine through their whole body.
+      vec3 Lb = normalize(L.xyz - vec3(p, h));
+      acc += uC[i] * L.w * clear * (0.35 + 0.9 * max(-dot(N, Lb), 0.0)) * fall;
       continue;
     }
     vec3 P = vec3(p, h + 0.5);
@@ -392,24 +421,36 @@ void main(){
     float a = max(rad, 0.4) / max(dist, 1.0);
     float w = min(a, 0.5);
     float diff = clamp((dot(N, D / dist) + w) / (1.0 + w), 0.0, 1.0);
+    // Light coming from below this surface (a light on a lower layer) only gets through if the shape is see-through.
+    float trans = clear * max(-dot(N, D / dist), 0.0);
     float sh = 1.0;
     float d2 = length(D.xy);
-    if (diff > 0.0 && d2 > 1.0) {
+    if ((diff > 0.0 || trans > 0.0) && d2 > 1.0) {
       vec3 dir = D / d2;
       float maxS = min(d2, uMarch);
+      float T = 1.0, seg = 1.0, segKey = -2.0;
       for (int j = 0; j < 44; j++) {
         float t = float(j + 1) / 44.0;
         float s = 1.0 + (maxS - 1.0) * t * t;
         vec3 q = P + dir * s;
         if (q.z > uMaxH + rad) break;
         float dz = q.z - H(q.xy);
-        // How much of the light's disc this occluder covers (0.5 = half).
+        // How much of the light's disc is still visible past this point (0.5 = half covered).
         float slope = dz / (s * length(vec3(1.0, 0.0, dir.z)));
-        sh = min(sh, clamp(0.5 + 0.5 * slope / a, 0.0, 1.0));
-        if (sh <= 0.001) break;
+        float vis = clamp(0.5 + 0.5 * slope / a, 0.0, 1.0);
+        if (vis < 0.999) {
+          float op = OP(q.xy), key = KEY(q.xy, op);
+          // A new occluder: bank the previous one's shadow and start tracking this one.
+          if (key != segKey) { T *= seg; seg = 1.0; segKey = key; }
+          seg = min(seg, 1.0 - (1.0 - vis) * op);
+        } else if (segKey > -2.0) {
+          T *= seg; seg = 1.0; segKey = -2.0;
+        }
+        if (T * seg <= 0.001) break;
       }
+      sh = T * seg;
     }
-    acc += uC[i] * L.w * diff * sh;
+    acc += uC[i] * L.w * (diff + trans) * sh;
   }
 
   if (uSteps > 1.5) {
@@ -440,7 +481,7 @@ function initGL() {
   const a = gl.getAttribLocation(prog, "a");
   gl.enableVertexAttribArray(a);
   gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-  ["uImg","uField","uSize","uDepth","uRound","uR","uAmbient","uMaxH","uMarch","uSteps","uMode","uCompare","uUnit","uLayerStep","uShowLayers","uL","uC","uSz","uN"]
+  ["uImg","uField","uSize","uDepth","uRound","uR","uAmbient","uMaxH","uMarch","uSteps","uMode","uCompare","uUnit","uLayerStep","uShowLayers","uProp","uL","uC","uSz","uN"]
     .forEach((n) => uni[n] = gl.getUniformLocation(prog, n));
   const mk = (filter) => {
     const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
@@ -450,8 +491,8 @@ function initGL() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     return t;
   };
-  texImg = mk(gl.LINEAR); texField = mk(gl.NEAREST);
-  gl.uniform1i(uni.uImg, 0); gl.uniform1i(uni.uField, 1);
+  texImg = mk(gl.LINEAR); texField = mk(gl.NEAREST); texProp = mk(gl.NEAREST);
+  gl.uniform1i(uni.uImg, 0); gl.uniform1i(uni.uField, 1); gl.uniform1i(uni.uProp, 2);
   return true;
 }
 
@@ -482,6 +523,7 @@ function render() {
   gl.uniform1i(uni.uN, S.lights.length);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texImg);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texField);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, texProp);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 // Height of one layer step, in pixels.
@@ -776,16 +818,17 @@ function applyLayers() {
   if (!field) return;
   layerOf = new Uint8Array(regionCount);
   selected = new Uint8Array(regionCount);
-  for (const p of S.picks) { const r = regionAt(p.u, p.v); if (r >= 0) layerOf[r] = p.layer; }
+  opOf = new Uint8Array(regionCount).fill(255);
+  for (const p of S.picks) { const r = regionAt(p.u, p.v); if (r >= 0) { layerOf[r] = p.layer; opOf[r] = p.op == null ? 255 : p.op; } }
   writeField();
 }
 
-// Save layers as one point per raised shape, so they survive re-detecting lines.
+// Save layers and see-through amounts as one point per changed shape, so they survive re-detecting lines.
 function savePicks() {
   S.picks = [];
-  for (let r = 0; r < regionCount; r++) if (layerOf[r] > 0) {
+  for (let r = 0; r < regionCount; r++) if (layerOf[r] > 0 || opOf[r] < 255) {
     const i = regionRep[r];
-    S.picks.push({ u: (i % W) / (W - 1), v: Math.floor(i / W) / (H - 1), layer: layerOf[r] });
+    S.picks.push({ u: (i % W) / (W - 1), v: Math.floor(i / W) / (H - 1), layer: layerOf[r], op: opOf[r] });
   }
 }
 
@@ -795,17 +838,26 @@ function writeField() {
   if (!field) return;
   topLayer = 0; usedLayers = new Set([0]);
   for (let r = 0; r < regionCount; r++) { usedLayers.add(layerOf[r]); if (layerOf[r] > topLayer) topLayer = layerOf[r]; }
+  if (!propBuf || propBuf.length !== W * H) propBuf = new Uint8Array(W * H);
   for (let i = 0, N = W * H; i < N; i++) {
     const r = label[i];
     field[i * 4 + 2] = r >= 0 ? layerOf[r] + (selected[r] ? 128 : 0) : 0;
+    propBuf[i] = r >= 0 ? opOf[r] : 255;
   }
-  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texField);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texField);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, field);
-  let n = 0; for (let r = 0; r < regionCount; r++) n += selected[r];
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, texProp);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, W, H, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, propBuf);
+  let n = 0, opSum = 0;
+  for (let r = 0; r < regionCount; r++) if (selected[r]) { n++; opSum += opOf[r]; }
   $("selCount").textContent = n === 0 ? "No shapes selected" : n === 1 ? "1 shape selected" : n + " shapes selected";
+  // Show the selection's see-through amount on the slider (unless you're dragging it right now).
+  const sl = $("seeThrough");
+  if (n && document.activeElement !== sl) { sl.value = (1 - opSum / n / 255).toFixed(2); $("seeThroughOut").textContent = seeLabel(+sl.value); }
   redraw();
 }
+function seeLabel(v) { return v < 0.02 ? "solid" : v > 0.98 ? "clear" : Math.round(v * 100) + "% light through"; }
 
 let procTimer = 0;
 function reprocess(delay = 120) {
@@ -979,6 +1031,13 @@ document.querySelectorAll("#putLayer button").forEach((b) => b.addEventListener(
   savePicks(); fieldDirty = true;
 }));
 $("resetLayers").addEventListener("click", () => { layerOf.fill(0); savePicks(); fieldDirty = true; });
+$("seeThrough").addEventListener("input", (e) => {
+  const v = +e.target.value; $("seeThroughOut").textContent = seeLabel(v);
+  let n = 0; for (let r = 0; r < regionCount; r++) if (selected[r]) { opOf[r] = Math.round((1 - v) * 255); n++; }
+  if (!n) { statusEl.textContent = "Select some shapes first: tap \"Select shapes\" under the picture."; return; }
+  statusEl.textContent = "";
+  savePicks(); fieldDirty = true;
+});
 
 function selectLight(k) {
   S.sel = k;
@@ -1073,6 +1132,7 @@ function loadExample() {
   S.picks = [
     { u: 790 / 900, v: 540 / 680, layer: 2 }, { u: 790 / 900, v: 605 / 680, layer: 2 },
     { u: 600 / 900, v: 480 / 680, layer: 1 },
+    { u: 690 / 900, v: 190 / 680, layer: 1, op: 90 },  // the star is see-through (about 65% light gets through)
     { u: 265 / 900, v: 250 / 680, layer: 2 },
   ];
   for (let k = 0; k < 7; k++) { const a = k / 7 * Math.PI * 2 - Math.PI / 2; S.picks.push({ u: (265 + Math.cos(a) * 110) / 900, v: (250 + Math.sin(a) * 110) / 680, layer: 1 }); }
