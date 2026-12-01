@@ -155,6 +155,9 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid rgba(0,0,0,0.2); }
 .reading-box { display: flex; flex-direction: column; gap: 8px; }
+.swatches { display: flex; gap: 14px; flex-wrap: wrap; }
+.swatch { display: inline-flex; align-items: center; gap: 6px; font-size: 0.88rem; }
+.swatch input { width: 38px; height: 30px; border: 1px solid var(--rule); border-radius: 6px; padding: 0; background: none; }
 .stage { cursor: crosshair; }
 .status.busy::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1s ease-in-out infinite; vertical-align: 0; }
 @keyframes pulse { 50% { opacity: 0.25; } }
@@ -190,17 +193,39 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
         <input id="depth" type="range" min="0" max="1" step="0.005">
       </div>
       <div class="field">
-        <label for="size">Size: sharp or soft shadows</label><output id="sizeOut"></output>
+        <label for="size">Shadow edges: crisp or soft</label><output id="sizeOut"></output>
         <input id="size" type="range" min="0" max="1" step="0.01">
       </div>
-      <div class="field">
+      <div class="field" data-guide="1">
+        <label for="balance">Balance: more shadow or more light</label><output id="balanceOut"></output>
+        <input id="balance" type="range" min="0" max="1" step="0.01">
+      </div>
+      <div class="field" data-guide="0">
         <label for="bright">Brightness</label><output id="brightOut"></output>
         <input id="bright" type="range" min="0.2" max="3" step="0.01">
       </div>
-      <div class="field">
+      <div class="field" data-guide="0">
         <label for="ambient">Bounce light: how much shadows get filled in</label><output id="ambientOut"></output>
         <input id="ambient" type="range" min="0" max="0.8" step="0.01">
       </div>
+    </div>
+
+    <div class="group">
+      <h2>Colors</h2>
+      <div class="seg" role="group" aria-label="How to show the lighting" id="viewSeg">
+        <button type="button" data-view="guide">Coloring guide</button>
+        <button type="button" data-view="smooth">Smooth shading</button>
+      </div>
+      <div class="seg" role="group" aria-label="Number of colors" id="tonesSeg" data-guide="1">
+        <button type="button" data-tones="2">2 colors</button>
+        <button type="button" data-tones="3">3 colors</button>
+      </div>
+      <div class="swatches" data-guide="1">
+        <label class="swatch"><input type="color" id="colLight"> Light</label>
+        <label class="swatch"><input type="color" id="colShadow"> Shadow</label>
+        <label class="swatch" id="castSwatch"><input type="color" id="colCast"> Cast shadow</label>
+      </div>
+      <p class="note" data-guide="1"><b>Light</b>: facing the light and in its path. <b>Shadow</b>: turned away from the light, or out of its reach. <b>Cast shadow</b>: the light would land here, but something is in the way.</p>
     </div>
 
     <div class="group reading-box">
@@ -226,7 +251,7 @@ const S = {
   // One light. u, v: where it appears on the picture (0-1, a little past the edges is fine);
   // t: depth slider (0 = right by you, 1 = far into the scene); s: size slider; i: brightness.
   // X, Y, Z (room units) are worked out from those.
-  lights: [{ u: 0.22, v: 0.1, t: 0.22, s: 0.3, i: 1.0, c: "#fff3dc", X: 0, Y: 0, Z: 1, r: 0.05 }],
+  lights: [{ u: 0.22, v: 0.1, t: 0.22, s: 0.1, i: 1.0, c: "#fff3dc", X: 0, Y: 0, Z: 1, r: 0.05 }],
   ambient: 0.2, reach: 2.2,
   horizon: -0.35, lens: 1.1,
   crease: { ax: 0, ay: 0.55, bx: 1, by: 0.55 },
@@ -235,6 +260,8 @@ const S = {
   sens: 22, gap: 1, smooth: 3, flatBg: true,
   tap: "lights", outdoors: false,
   picks: [], nudge: {},
+  // Coloring guide: paint each spot one of 2-3 flat colors. balance: how far the light reaches before it counts as shadow.
+  guide: true, tones: 3, balance: 0.6, colLight: "#f2852e", colShadow: "#2f58c9", colCast: "#18286e",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -302,6 +329,8 @@ uniform vec3 uLC[4];
 uniform float uSz[4];
 uniform int uN;
 uniform float uAmbient, uReach, uSteps, uMode, uCompare, uTint, uSamples, uOut, uSeed;
+uniform float uGuide, uThr, uTones;
+uniform vec3 uCL, uCS, uCD;
 uniform float uSun[4];
 uniform vec3 uCenter;
 
@@ -343,7 +372,9 @@ vec3 surfP(vec2 px, out float cls){
 
 // How much light gets from P to Lp: the desk, the wall and each standing object can block it,
 // each letting through (1 - opacity) where it's crossed.
-float vis(vec3 P, vec3 Lp){
+// Light getting through from P to Lp. Returns the total; planeTr gets just the part the wall and
+// desk/ground let through (ignoring objects), which is how a cast shadow is told apart from plain shadow.
+float vis(vec3 P, vec3 Lp, out float planeTr){
   float tr = 1.0;
   float a0 = P.y + uHc, a1 = Lp.y + uHc;
   if (a0 * a1 < 0.0) {
@@ -357,6 +388,7 @@ float vis(vec3 P, vec3 Lp){
     vec2 px = proj(X);
     tr *= (X.z > 0.0 && inside(px) && objId(px) < 0.5) ? 1.0 - opAt(px) : 0.0;
   }
+  planeTr = tr;
   for (int k = 0; k < ${MAXO}; k++) {
     if (k >= uNObj) break;
     float z = uObjZ[k];
@@ -403,7 +435,8 @@ void main(){
   }
   if (uCompare > 0.5) { gl_FragColor = vec4(uMode < 0.5 ? img.rgb : base, 1.0); return; }
   // Sky isn't lit by anything in the scene; show it as drawn.
-  if (c0 > 2.5 && c0 < 3.5) { gl_FragColor = vec4(base, 1.0); return; }
+  bool guide = uGuide > 0.5 && uTint < 0.5;
+  if (c0 > 2.5 && c0 < 3.5) { gl_FragColor = vec4(guide ? mix(uCL, vec3(0.06), line) : base, 1.0); return; }
 
   // Surface normal from the 3D points of the neighbouring pixels (only those on the same surface).
   float cx1, cx0, cy1, cy0;
@@ -422,6 +455,7 @@ void main(){
   vec3 Ps = P + N * (0.002 * P.z);
   float rot = hash(p + uSeed * vec2(17.31, 9.17)) * 6.2832;
   vec3 acc = vec3(uAmbient);
+  float litS = 0.0, reachS = 0.0;   // light arriving here; light that would arrive if no object were in the way
   for (int i = 0; i < 4; i++) {
     if (i >= uN) break;
     vec3 Lp = uL[i].xyz;
@@ -445,16 +479,28 @@ void main(){
     // Soft shadows: average a few points spread over the light's disc.
     vec3 u = normalize(abs(Ld.y) < 0.95 ? cross(Ld, vec3(0.0, 1.0, 0.0)) : cross(Ld, vec3(1.0, 0.0, 0.0)));
     vec3 v = cross(Ld, u);
-    float vsum = 0.0, cnt = 0.0;
+    float vsum = 0.0, psum = 0.0, cnt = 0.0;
     for (int s = 0; s < 6; s++) {
       if (float(s) >= uSamples) break;
       float r = uSamples < 1.5 ? 0.0 : rad * sqrt((float(s) + 0.5) / uSamples);
       float a = float(s) * 2.39996 + rot;
-      vsum += vis(Ps, Lp + (u * cos(a) + v * sin(a)) * r);
+      float pt;
+      vsum += vis(Ps, Lp + (u * cos(a) + v * sin(a)) * r, pt);
+      psum += pt;
       cnt += 1.0;
     }
     float fall = sun ? 0.5 : 1.0 / (1.0 + (dist / uReach) * (dist / uReach));
-    acc += uLC[i] * uL[i].w * (diff + trans) * (vsum / cnt) * fall * 2.0;
+    float amt = uL[i].w * (diff + trans) * fall * 2.0;
+    acc += uLC[i] * amt * (vsum / cnt);
+    litS += amt * vsum / cnt;
+    reachS += amt * psum / cnt;
+  }
+
+  // Coloring guide: every spot is light, shadow (turned away / out of reach) or cast shadow (an object is in the way).
+  if (guide) {
+    vec3 col = litS > uThr ? uCL : (uTones > 2.5 && reachS > uThr) ? uCD : uCS;
+    gl_FragColor = vec4(mix(col, vec3(0.06), line), 1.0);
+    return;
   }
 
   if (uSteps > 1.5) {
@@ -486,7 +532,7 @@ function initGL() {
   gl.enableVertexAttribArray(a);
   gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
   ["uImg","uField","uObj","uProp","uSize","uF","uYh","uCx","uHc","uWD","uZmax","uWN","uObjZ","uObjT","uNObj","uL","uLC","uSz","uN",
-   "uAmbient","uReach","uSteps","uMode","uCompare","uTint","uSamples","uOut","uSun","uCenter","uSeed"].forEach((n) => uni[n] = gl.getUniformLocation(prog, n));
+   "uAmbient","uReach","uSteps","uMode","uCompare","uTint","uSamples","uOut","uSun","uCenter","uSeed","uGuide","uThr","uTones","uCL","uCS","uCD"].forEach((n) => uni[n] = gl.getUniformLocation(prog, n));
   const mk = (filter) => {
     const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
@@ -524,6 +570,10 @@ function render() {
   gl.uniform1f(uni.uCompare, S.compare ? 1 : 0);
   gl.uniform1f(uni.uTint, S.tap === "lights" ? 0 : 1);
   gl.uniform1f(uni.uSamples, fast ? 1 : 4);
+  gl.uniform1f(uni.uGuide, S.guide ? 1 : 0);
+  gl.uniform1f(uni.uThr, 0.01 + 0.7 * Math.pow(1 - S.balance, 2));
+  gl.uniform1f(uni.uTones, S.tones);
+  gl.uniform3fv(uni.uCL, hexRGB(S.colLight)); gl.uniform3fv(uni.uCS, hexRGB(S.colShadow)); gl.uniform3fv(uni.uCD, hexRGB(S.colCast));
   // Each refinement pass uses a different pattern of points on the light and is blended into the
   // picture so far, so soft shadows smooth out over a second instead of looking grainy.
   gl.uniform1f(uni.uSeed, accum);
@@ -839,7 +889,8 @@ function sizeWords(s) { return s < 0.08 ? "pinpoint" : s < 0.3 ? "small" : s < 0
 function syncOutputs() {
   const l = S.lights[0];
   $("depthOut").textContent = depthWords();
-  $("sizeOut").textContent = sizeWords(l.s);
+  $("sizeOut").textContent = l.s < 0.08 ? "crisp" : l.s < 0.3 ? "slightly soft" : l.s < 0.6 ? "soft" : "very soft";
+  $("balanceOut").textContent = S.balance < 0.3 ? "mostly shadow" : S.balance < 0.7 ? "even" : "mostly light";
   $("brightOut").textContent = Math.round(l.i * 100) + "%";
   $("ambientOut").textContent = S.ambient < 0.03 ? "none (black shadows)" : S.ambient < 0.15 ? "a little" : S.ambient < 0.35 ? "some" : "a lot";
 }
@@ -1130,6 +1181,26 @@ function updateReadingPanel() {
   const extra = lastReading && lastReading.notes ? " Note from Claude: " + lastReading.notes : "";
   note.textContent = (readingState === "example" ? "This example was set up by hand." : `Claude read this as ${S.outdoors ? "an outdoor" : "an indoor"} scene with ${objNames.filter(Boolean).length} standing things.`) + extra;
 }
+// Coloring guide controls
+{ const el = $("balance"); el.value = S.balance;
+  el.addEventListener("input", () => { S.balance = +el.value; redraw(); });
+  el.addEventListener("pointerdown", startFast); el.addEventListener("change", endFast); }
+["colLight", "colShadow", "colCast"].forEach((id) => { const el = $(id); el.value = S[id]; el.addEventListener("input", () => { S[id] = el.value; redraw(); }); });
+function setView(guide) {
+  S.guide = guide;
+  document.querySelectorAll("#viewSeg button").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.view === "guide") === guide)));
+  document.querySelectorAll("[data-guide]").forEach((el) => { el.hidden = (el.dataset.guide === "1") !== guide; });
+  redraw();
+}
+function setTones(n) {
+  S.tones = n;
+  document.querySelectorAll("#tonesSeg button").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.tones === n)));
+  $("castSwatch").hidden = n < 3;
+  redraw();
+}
+document.querySelectorAll("#viewSeg button").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view === "guide")));
+document.querySelectorAll("#tonesSeg button").forEach((b) => b.addEventListener("click", () => { setTones(+b.dataset.tones); }));
+setView(S.guide); setTones(S.tones);
 $("showReading").addEventListener("change", (e) => { S.tap = e.target.checked ? "reading" : "lights"; redraw(); });
 $("reread").addEventListener("click", () => readScene());
 
