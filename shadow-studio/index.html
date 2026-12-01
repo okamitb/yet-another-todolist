@@ -122,6 +122,23 @@ details summary { cursor: pointer; font-weight: 600; font-size: 0.88rem; }
 details[open] summary { margin-bottom: 10px; }
 .tips { margin: 0; padding-left: 1.1em; font-size: 0.86rem; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
 .nogl { padding: 24px; text-align: center; }
+.tap-mode { flex: 1; min-width: 0; max-width: 320px; }
+.pin-row { display: flex; gap: 8px; align-items: stretch; width: 100%; justify-content: center; }
+.pin-row .btn { min-height: 0; padding: 8px 14px; }
+/* Keep the picture on screen while scrolling the settings. */
+.stage-wrap {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5;
+  background: var(--bg); padding-block: 8px 4px; gap: 6px;
+  border-bottom: 1px solid var(--rule);
+}
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.stage-wrap .stage { width: min(100%, calc(44vh * var(--ar, 1.3))); }
+.status:empty { display: none; }
+@media (min-width: 900px) {
+  .stage-wrap { top: calc(env(safe-area-inset-top, 0px) + 12px); border-bottom: none; padding-block: 0; }
+  .stage-wrap .stage { width: min(100%, calc(78vh * var(--ar, 1.3))); }
+}
+.stage.layering { cursor: crosshair; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -142,15 +159,21 @@ details[open] summary { margin-bottom: 10px; }
     <div class="stage" id="stage">
       <canvas id="gl"></canvas>
     </div>
-    <p class="status" id="status" aria-live="polite"></p>
-    <div class="stage-tools">
-      <button class="btn" id="compare" type="button">Hold to see original</button>
-      <button class="btn" id="sample" type="button">Load example page</button>
+    <div class="pin-row">
+      <div class="seg tap-mode" role="group" aria-label="What tapping the picture does">
+        <button type="button" id="tapLights" aria-pressed="true">Move lights</button>
+        <button type="button" id="tapLayers" aria-pressed="false">Set layers</button>
+      </div>
+      <button class="btn" id="compare" type="button">Hold: original</button>
     </div>
-    <p class="hint">Drag the numbered circles to move lights. Tap anywhere on the picture to move the selected light there. The dotted border is off the page, so lights can sit out there too.</p>
+    <p class="status" id="status" aria-live="polite"></p>
   </section>
 
   <aside class="panel">
+    <div class="group">
+      <p class="note" id="hint"></p>
+      <button class="btn" id="sample" type="button">Load example page</button>
+    </div>
     <div class="group">
       <div class="group-head">
         <h2>Lights</h2>
@@ -162,6 +185,26 @@ details[open] summary { margin-bottom: 10px; }
         <label for="ambient">Room light (fills shadows)</label><output id="ambientOut"></output>
         <input id="ambient" type="range" min="0" max="0.8" step="0.01">
       </div>
+    </div>
+
+    <div class="group" id="layersGroup">
+      <div class="group-head">
+        <h2>Layers</h2>
+        <button class="btn" id="resetLayers" type="button">Flatten all</button>
+      </div>
+      <div class="seg" role="group" aria-label="Layer to paint" id="brush">
+        <button type="button" data-layer="0">Page</button>
+        <button type="button" data-layer="1">1</button>
+        <button type="button" data-layer="2">2</button>
+        <button type="button" data-layer="3">3</button>
+        <button type="button" data-layer="4">4</button>
+        <button type="button" data-layer="5">5</button>
+      </div>
+      <div class="field">
+        <label for="layerStep">Space between layers</label><output id="layerStepOut"></output>
+        <input id="layerStep" type="range" min="0" max="3" step="0.01">
+      </div>
+      <p class="note">Switch to "Set layers" under the picture, pick a layer, then tap shapes. Higher numbers sit closer to you, so they cast shadows on the shapes behind them. While you're setting layers, shapes are tinted by layer.</p>
     </div>
 
     <div class="group">
@@ -236,6 +279,9 @@ const S = {
   lights: [{ x: 0.12, y: 0.08, v: 2.6, i: 1.0, c: COLORS[0], r: 0.03 }],
   sel: 0,
   ambient: 0.22, depth: 0.9, round: 0.5,
+  layerMode: false, brush: 1, layerStep: 1.0,
+  // Layer picks are stored as tapped points (0-1 coords) so they survive re-detecting lines.
+  picks: [],
   mode: 1, steps: 0,
   sens: 22, gap: 1, smooth: 5, flatBg: true,
   compare: false,
@@ -243,7 +289,8 @@ const S = {
 
 const $ = (id) => document.getElementById(id);
 const stage = $("stage"), canvas = $("gl"), statusEl = $("status");
-let W = 0, H = 0, maxD = 1;
+let W = 0, H = 0, maxD = 1, topLayer = 0;
+let label = null, regionCount = 0, field = null;
 let srcCanvas = document.createElement("canvas");
 let gl, prog, uni = {}, texImg, texField, dirty = true;
 
@@ -257,7 +304,7 @@ precision mediump float;
 #endif
 uniform sampler2D uImg, uField;
 uniform vec2 uSize;
-uniform float uDepth, uRound, uR, uAmbient, uMaxH, uMarch, uSteps, uMode, uCompare, uUnit;
+uniform float uDepth, uRound, uR, uAmbient, uMaxH, uMarch, uSteps, uMode, uCompare, uUnit, uLayerStep, uShowLayers;
 uniform vec4 uL[4];
 uniform vec3 uC[4];
 uniform float uSz[4];
@@ -266,9 +313,10 @@ uniform int uN;
 float H(vec2 p){
   if (p.x < 0.0 || p.y < 0.0 || p.x >= uSize.x || p.y >= uSize.y) return 0.0;
   vec4 t = texture2D(uField, (floor(p) + 0.5) / uSize);
+  float base = floor(t.b * 255.0 + 0.5) * uLayerStep;
   float d = (t.r * 65280.0 + t.g * 255.0) / 32.0;
-  if (d <= 0.0) return 0.0;
-  return uDepth * uR * pow(d / uR, uRound);
+  if (d <= 0.0) return base;
+  return base + uDepth * uR * pow(d / uR, uRound);
 }
 
 void main(){
@@ -280,6 +328,13 @@ void main(){
   if (uMode < 0.5) base = img.rgb;
   else if (uMode < 1.5) base = mix(vec3(1.0), vec3(0.08), line);
   else base = mix(vec3(1.0), vec3(0.55), line);
+  if (uShowLayers > 0.5) {
+    float lay = floor(texture2D(uField, uv).b * 255.0 + 0.5);
+    if (lay > 0.5) {
+      vec3 tint = 0.55 + 0.45 * cos(6.2832 * (lay * 0.19 + vec3(0.0, 0.33, 0.67)));
+      base *= mix(vec3(1.0), tint, 0.55);
+    }
+  }
   if (uCompare > 0.5) { gl_FragColor = vec4(uMode < 0.5 ? img.rgb : base, 1.0); return; }
 
   float h = H(p);
@@ -360,7 +415,7 @@ function initGL() {
   const a = gl.getAttribLocation(prog, "a");
   gl.enableVertexAttribArray(a);
   gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-  ["uImg","uField","uSize","uDepth","uRound","uR","uAmbient","uMaxH","uMarch","uSteps","uMode","uCompare","uUnit","uL","uC","uSz","uN"]
+  ["uImg","uField","uSize","uDepth","uRound","uR","uAmbient","uMaxH","uMarch","uSteps","uMode","uCompare","uUnit","uLayerStep","uShowLayers","uL","uC","uSz","uN"]
     .forEach((n) => uni[n] = gl.getUniformLocation(prog, n));
   const mk = (filter) => {
     const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
@@ -380,6 +435,8 @@ function render() {
   const M = Math.max(W, H), R = 0.05 * M, unit = sceneUnit();
   gl.viewport(0, 0, W, H);
   gl.uniform1f(uni.uUnit, unit);
+  gl.uniform1f(uni.uLayerStep, layerStepPx());
+  gl.uniform1f(uni.uShowLayers, S.layerMode ? 1 : 0);
   gl.uniform2f(uni.uSize, W, H);
   gl.uniform1f(uni.uDepth, S.depth);
   gl.uniform1f(uni.uRound, S.round);
@@ -402,8 +459,10 @@ function render() {
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texField);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
-// Height of the tallest shape, in pixels.
-function tallest() { const R = 0.05 * Math.max(W, H); return S.depth * R * Math.pow(maxD / R, S.round); }
+// Height of one layer step, in pixels.
+function layerStepPx() { return S.layerStep * 0.05 * Math.max(W, H); }
+// Height of the tallest shape (top layer plus its puff), in pixels.
+function tallest() { const R = 0.05 * Math.max(W, H); return S.depth * R * Math.pow(maxD / R, S.round) + topLayer * layerStepPx(); }
 // One "scene unit" = height of the tallest shape (with a floor so flat scenes still work).
 function sceneUnit() { return Math.max(tallest(), 0.03 * Math.max(W, H)); }
 // Slider value -> depth in scene units. Linear up to 1 (the tops), then stretches so the top of the slider is well overhead.
@@ -535,16 +594,68 @@ function processImage() {
     for (let i = 0; i < N; i++) if (wall[i] || bg[i]) d[i] = 0;
   }
 
-  const out = new Uint8Array(N * 4);
+  // Label each enclosed shape so it can be put on a layer.
+  label = new Int32Array(N).fill(-1); regionCount = 0;
+  const q = new Int32Array(N);
+  for (let s = 0; s < N; s++) {
+    if (wall[s] || bg[s] || label[s] >= 0) continue;
+    let qh = 0, qt = 0; q[qt++] = s; label[s] = regionCount;
+    while (qh < qt) {
+      const i = q[qh++], x = i % W;
+      const nb = [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W];
+      for (const j of nb) if (j >= 0 && j < N && !wall[j] && !bg[j] && label[j] < 0) { label[j] = regionCount; q[qt++] = j; }
+    }
+    regionCount++;
+  }
+  // Give the line pixels to the nearest shape, so a raised shape's outline rises with it.
+  { let qh = 0, qt = 0;
+    for (let i = 0; i < N; i++) if (label[i] >= 0) q[qt++] = i;
+    while (qh < qt) {
+      const i = q[qh++], x = i % W;
+      const nb = [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W];
+      for (const j of nb) if (j >= 0 && j < N && wall[j] && label[j] < 0) { label[j] = label[i]; q[qt++] = j; }
+    }
+  }
+
+  field = new Uint8Array(N * 4);
   maxD = 1;
   for (let i = 0; i < N; i++) {
     const v = Math.min(65535, Math.round(d[i] * 32));
     if (d[i] > maxD) maxD = d[i];
-    out[i * 4] = v >> 8; out[i * 4 + 1] = v & 255; out[i * 4 + 2] = 0; out[i * 4 + 3] = clean[i] ? 255 : 0;
+    field[i * 4] = v >> 8; field[i * 4 + 1] = v & 255; field[i * 4 + 3] = clean[i] ? 255 : 0;
+  }
+  applyLayers();
+}
+
+// Find the shape under a point; if the tap lands on a line, look a few pixels around it.
+function regionAt(u, v) {
+  const cx = Math.round(u * (W - 1)), cy = Math.round(v * (H - 1));
+  for (let r = 0; r <= 10; r++) {
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      const x = cx + dx, y = cy + dy;
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const i = y * W + x;
+      if (label[i] >= 0 && field[i * 4] + field[i * 4 + 1] > 0) return label[i];
+    }
+  }
+  return -1;
+}
+
+// Write each pixel's layer into the field texture and upload it.
+function applyLayers() {
+  if (!field) return;
+  const layerOf = new Uint8Array(regionCount);
+  for (const p of S.picks) { const r = regionAt(p.u, p.v); if (r >= 0) layerOf[r] = p.layer; }
+  topLayer = 0;
+  for (let i = 0, N = W * H; i < N; i++) {
+    const L = label[i] >= 0 ? layerOf[label[i]] : 0;
+    field[i * 4 + 2] = L; if (L > topLayer) topLayer = L;
   }
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texField);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, out);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, field);
+  redraw();
 }
 
 let procTimer = 0;
@@ -657,9 +768,40 @@ function buildHandles() {
   });
 }
 stage.addEventListener("click", (ev) => {
+  const [u, v] = stageToUV(ev);
+  if (S.layerMode) {
+    if (!label || u < 0 || v < 0 || u > 1 || v > 1) return;
+    const r = regionAt(u, v);
+    if (r < 0) { statusEl.textContent = "That spot isn't inside a closed shape."; return; }
+    statusEl.textContent = "";
+    S.picks = S.picks.filter((p) => regionAt(p.u, p.v) !== r);
+    S.picks.push({ u, v, layer: S.brush });
+    applyLayers();
+    return;
+  }
   const l = S.lights[S.sel]; if (!l) return;
-  const [u, v] = stageToUV(ev); l.x = u; l.y = v; placeHandle(S.sel); redraw();
+  l.x = u; l.y = v; placeHandle(S.sel); redraw();
 });
+
+const HINTS = {
+  lights: "Drag the numbered circles to move lights. Tap the picture to move the selected light there. The dotted border is off the page, so lights can sit out there too.",
+  layers: "Pick a layer in the Layers section, then tap shapes to put them on it. Shapes are tinted by layer while you do this.",
+};
+function setTapMode(layers) {
+  S.layerMode = layers;
+  $("tapLights").setAttribute("aria-pressed", String(!layers));
+  $("tapLayers").setAttribute("aria-pressed", String(layers));
+  stage.classList.toggle("layering", layers);
+  $("hint").textContent = layers ? HINTS.layers : HINTS.lights;
+  redraw();
+}
+$("tapLights").addEventListener("click", () => setTapMode(false));
+$("tapLayers").addEventListener("click", () => setTapMode(true));
+
+const brushBtns = document.querySelectorAll("#brush button");
+function setBrush(n) { S.brush = n; brushBtns.forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.layer === n))); }
+brushBtns.forEach((b) => b.addEventListener("click", () => { setBrush(+b.dataset.layer); if (!S.layerMode) setTapMode(true); }));
+$("resetLayers").addEventListener("click", () => { S.picks = []; applyLayers(); });
 
 function selectLight(k) {
   S.sel = k;
@@ -729,7 +871,9 @@ bindRange("smooth", "smooth", (v) => String(v), () => reprocess());
 $("flatBg").checked = S.flatBg;
 $("flatBg").addEventListener("change", (e) => { S.flatBg = e.target.checked; reprocess(); });
 
-const modeBtns = document.querySelectorAll(".seg button");
+bindRange("layerStep", "layerStep", (v) => v.toFixed(2), redraw);
+
+const modeBtns = document.querySelectorAll(".seg button[data-mode]");
 function setMode(m) { S.mode = m; modeBtns.forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.mode === m))); redraw(); }
 modeBtns.forEach((b) => b.addEventListener("click", () => setMode(+b.dataset.mode)));
 
@@ -742,11 +886,24 @@ cmp.addEventListener("keydown", (e) => { if (e.key === " " || e.key === "Enter")
 cmp.addEventListener("keyup", cmpOff);
 cmp.addEventListener("contextmenu", (e) => e.preventDefault());
 
-$("file").addEventListener("change", (e) => { const f = e.target.files[0]; if (f) { setMode(0 === S.mode ? 0 : 1); loadFile(f); } e.target.value = ""; });
-$("sample").addEventListener("click", () => { const c = examplePage(); setSource(c, c.width, c.height); });
+// A new picture starts with every shape flat on the page.
+const newPicture = (f) => { S.picks = []; loadFile(f); };
+$("file").addEventListener("change", (e) => { const f = e.target.files[0]; if (f) newPicture(f); e.target.value = ""; });
+// Example page comes with a few shapes already layered: ball in front of the heart, flower center over its petals.
+function loadExample() {
+  const c = examplePage();
+  S.picks = [
+    { u: 790 / 900, v: 540 / 680, layer: 2 }, { u: 790 / 900, v: 605 / 680, layer: 2 },
+    { u: 600 / 900, v: 480 / 680, layer: 1 },
+    { u: 265 / 900, v: 250 / 680, layer: 2 },
+  ];
+  for (let k = 0; k < 7; k++) { const a = k / 7 * Math.PI * 2 - Math.PI / 2; S.picks.push({ u: (265 + Math.cos(a) * 110) / 900, v: (250 + Math.sin(a) * 110) / 680, layer: 1 }); }
+  setSource(c, c.width, c.height);
+}
+$("sample").addEventListener("click", loadExample);
 document.addEventListener("dragover", (e) => e.preventDefault());
-document.addEventListener("drop", (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
-document.addEventListener("paste", (e) => { const it = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/")); if (it) loadFile(it.getAsFile()); });
+document.addEventListener("drop", (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) newPicture(f); });
+document.addEventListener("paste", (e) => { const it = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/")); if (it) newPicture(it.getAsFile()); });
 
 /* ---------- Start ---------- */
 try {
@@ -757,8 +914,10 @@ try {
   return;
 }
 setMode(S.mode);
+setBrush(S.brush);
+setTapMode(false);
 rebuildLights();
-const ex = examplePage(); setSource(ex, ex.width, ex.height);
+loadExample();
 requestAnimationFrame(loop);
 })();
 </script>
