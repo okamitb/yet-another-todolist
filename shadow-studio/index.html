@@ -35,6 +35,10 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
+/* Never let the page slide sideways; also stops double-tap zoom on phones. */
+html { overflow-x: hidden; touch-action: manipulation; }
+body { max-width: 100%; overflow-x: clip; }
+[hidden] { display: none !important; }
 body {
   background: var(--bg); color: var(--fg);
   font: 15px/1.5 var(--font-body);
@@ -138,7 +142,12 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   .stage-wrap { top: calc(env(safe-area-inset-top, 0px) + 12px); border-bottom: none; padding-block: 0; }
   .stage-wrap .stage { width: min(100%, calc(78vh * var(--ar, 1.3))); }
 }
-.stage.layering { cursor: crosshair; }
+.stage.layering { cursor: crosshair; touch-action: none; }
+.sideview { display: flex; flex-direction: column; gap: 6px; }
+.sideview canvas { width: 100%; height: 230px; display: block; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); touch-action: none; cursor: pointer; }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn-row .btn { flex: 1; justify-content: center; min-width: 0; padding: 8px 10px; }
+.count { font-size: 0.88rem; font-weight: 600; font-variant-numeric: tabular-nums; margin: 0; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -162,7 +171,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     <div class="pin-row">
       <div class="seg tap-mode" role="group" aria-label="What tapping the picture does">
         <button type="button" id="tapLights" aria-pressed="true">Move lights</button>
-        <button type="button" id="tapLayers" aria-pressed="false">Set layers</button>
+        <button type="button" id="tapLayers" aria-pressed="false">Select shapes</button>
       </div>
       <button class="btn" id="compare" type="button">Hold: original</button>
     </div>
@@ -179,8 +188,11 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
         <h2>Lights</h2>
         <button class="btn" id="addLight" type="button">+ Add light</button>
       </div>
+      <div class="sideview">
+        <canvas id="side" aria-label="Side view of the page, layers and lights"></canvas>
+        <p class="note">Side view: the page is at the bottom and the layers stack up toward you. Drag a light up or down to move it in front of, between or behind layers. Below the page line, a light is behind everything and only lights the outlines.</p>
+      </div>
       <div id="lightList" class="group"></div>
-      <p class="note">Depth is measured against the shapes: 0 is the page, 1 is the top of the tallest shape. Between 0 and 1 the light sits down among the shapes. Below 0 it's behind everything and only lights the outlines.</p>
       <div class="field">
         <label for="ambient">Room light (fills shadows)</label><output id="ambientOut"></output>
         <input id="ambient" type="range" min="0" max="0.8" step="0.01">
@@ -192,7 +204,14 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
         <h2>Layers</h2>
         <button class="btn" id="resetLayers" type="button">Flatten all</button>
       </div>
-      <div class="seg" role="group" aria-label="Layer to paint" id="brush">
+      <p class="note">1. Tap "Select shapes" under the picture. 2. Tap shapes to select them, or drag your finger across the picture to grab lots at once. 3. Pick the layer to put them on. Higher numbers sit closer to you.</p>
+      <p class="count" id="selCount">No shapes selected</p>
+      <div class="btn-row">
+        <button class="btn" id="selAll" type="button">Select all</button>
+        <button class="btn" id="selInvert" type="button">Invert</button>
+        <button class="btn" id="selClear" type="button">Clear</button>
+      </div>
+      <div class="seg" role="group" aria-label="Put selected shapes on layer" id="putLayer">
         <button type="button" data-layer="0">Page</button>
         <button type="button" data-layer="1">1</button>
         <button type="button" data-layer="2">2</button>
@@ -204,7 +223,6 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
         <label for="layerStep">Space between layers</label><output id="layerStepOut"></output>
         <input id="layerStep" type="range" min="0" max="3" step="0.01">
       </div>
-      <p class="note">Switch to "Set layers" under the picture, pick a layer, then tap shapes. Higher numbers sit closer to you, so they cast shadows on the shapes behind them. While you're setting layers, shapes are tinted by layer.</p>
     </div>
 
     <div class="group">
@@ -276,7 +294,7 @@ const COLORS = ["#fff3dc", "#9cc4ff", "#ffb59e", "#c9f5c0"];
 
 const S = {
   // v = depth in scene (slider value), r = light radius as a fraction of the image's long side
-  lights: [{ x: 0.12, y: 0.08, v: 2.6, i: 1.0, c: COLORS[0], r: 0.03 }],
+  lights: [{ x: 0.12, y: 0.08, v: 3.8, i: 1.0, c: COLORS[0], r: 0.03 }],
   sel: 0,
   ambient: 0.22, depth: 0.9, round: 0.5,
   layerMode: false, brush: 1, layerStep: 1.0,
@@ -290,7 +308,8 @@ const S = {
 const $ = (id) => document.getElementById(id);
 const stage = $("stage"), canvas = $("gl"), statusEl = $("status");
 let W = 0, H = 0, maxD = 1, topLayer = 0;
-let label = null, regionCount = 0, field = null;
+let label = null, regionCount = 0, field = null, fieldDirty = false;
+let regionRep = new Int32Array(0), layerOf = new Uint8Array(0), selected = new Uint8Array(0), usedLayers = new Set([0]);
 let srcCanvas = document.createElement("canvas");
 let gl, prog, uni = {}, texImg, texField, dirty = true;
 
@@ -313,7 +332,7 @@ uniform int uN;
 float H(vec2 p){
   if (p.x < 0.0 || p.y < 0.0 || p.x >= uSize.x || p.y >= uSize.y) return 0.0;
   vec4 t = texture2D(uField, (floor(p) + 0.5) / uSize);
-  float base = floor(t.b * 255.0 + 0.5) * uLayerStep;
+  float base = mod(floor(t.b * 255.0 + 0.5), 128.0) * uLayerStep;
   float d = (t.r * 65280.0 + t.g * 255.0) / 32.0;
   if (d <= 0.0) return base;
   return base + uDepth * uR * pow(d / uR, uRound);
@@ -329,10 +348,16 @@ void main(){
   else if (uMode < 1.5) base = mix(vec3(1.0), vec3(0.08), line);
   else base = mix(vec3(1.0), vec3(0.55), line);
   if (uShowLayers > 0.5) {
-    float lay = floor(texture2D(uField, uv).b * 255.0 + 0.5);
+    float raw = floor(texture2D(uField, uv).b * 255.0 + 0.5);
+    float lay = mod(raw, 128.0);
     if (lay > 0.5) {
       vec3 tint = 0.55 + 0.45 * cos(6.2832 * (lay * 0.19 + vec3(0.0, 0.33, 0.67)));
       base *= mix(vec3(1.0), tint, 0.55);
+    }
+    if (raw >= 127.5) {
+      // Selected shapes: diagonal amber stripes so they read clearly over any layer tint.
+      float stripe = step(0.5, fract((p.x + p.y) / 14.0));
+      base = mix(base, vec3(0.95, 0.66, 0.1), 0.35 + 0.3 * stripe);
     }
   }
   if (uCompare > 0.5) { gl_FragColor = vec4(uMode < 0.5 ? img.rgb : base, 1.0); return; }
@@ -462,20 +487,120 @@ function render() {
 // Height of one layer step, in pixels.
 function layerStepPx() { return S.layerStep * 0.05 * Math.max(W, H); }
 // Height of the tallest shape (top layer plus its puff), in pixels.
-function tallest() { const R = 0.05 * Math.max(W, H); return S.depth * R * Math.pow(maxD / R, S.round) + topLayer * layerStepPx(); }
+function domeMax() { const R = 0.05 * Math.max(W, H); return S.depth * R * Math.pow(maxD / R, S.round); }
+function tallest() { return domeMax() + topLayer * layerStepPx(); }
 // One "scene unit" = height of the tallest shape (with a floor so flat scenes still work).
 function sceneUnit() { return Math.max(tallest(), 0.03 * Math.max(W, H)); }
-// Slider value -> depth in scene units. Linear up to 1 (the tops), then stretches so the top of the slider is well overhead.
-function depthToT(v) { return v <= 1 ? v : 1 + 2.7 * (v - 1) * (v - 1); }
+// Depth slider value v -> height in "scene units" t (1 = top of the tallest shape).
+// v -1..0 is behind the page; 0..3 spans the page up to the top of the scene (lots of room to place lights between layers);
+// 3..4.5 climbs quickly to well overhead.
+const V_MIN = -1, V_TOP = 3, V_MAX = 4.5;
+function depthToT(v) { return v <= V_TOP ? v / V_TOP : 1 + 24 * Math.pow((v - V_TOP) / (V_MAX - V_TOP), 2); }
+function tToDepth(t) { return t <= 1 ? t * V_TOP : V_TOP + (V_MAX - V_TOP) * Math.sqrt((t - 1) / 24); }
+const pxToDepth = (z) => tToDepth(z / sceneUnit());
+// Plain-words description of where a light sits relative to the layers.
 function depthLabel(v) {
-  const t = depthToT(v);
-  if (v < 0) return "behind the scene";
-  if (v < 0.9) return "among the shapes (" + t.toFixed(2) + ")";
-  if (v <= 1.1) return "level with the tops";
-  return t.toFixed(1) + "× shape height";
+  if (v < 0) return "behind everything";
+  const z = depthToT(v) * sceneUnit(), dome = domeMax(), step = layerStepPx();
+  if (z >= tallest() - 0.5) return v < V_TOP + 0.05 ? "level with the front" : "above everything";
+  const layers = [...usedLayers].sort((a, b) => a - b);
+  const name = (k) => k === 0 ? "the page shapes" : "layer " + k;
+  for (let n = layers.length - 1; n >= 0; n--) {
+    const k = layers[n], base = k * step;
+    if (z < base) continue;
+    if (z <= base + dome) return "among " + name(k);
+    return n + 1 < layers.length ? "between " + name(k).replace("the ", "") + " and layer " + layers[n + 1] : "above everything";
+  }
+  return "on the page";
 }
 function sizeLabel(r) { return r < 0.005 ? "pinpoint" : r < 0.03 ? "small" : r < 0.08 ? "medium" : r < 0.14 ? "large" : "huge"; }
-function loop() { if (dirty) { dirty = false; render(); } requestAnimationFrame(loop); }
+function loop() {
+  if (fieldDirty) writeField();
+  if (dirty) { dirty = false; render(); drawSide(); syncDepthOutputs(); }
+  requestAnimationFrame(loop);
+}
+
+/* ---------- Side view: page at the bottom, layers stacked toward the viewer, lights as dots ---------- */
+const side = $("side");
+const SIDE_PAD = { l: 92, r: 16, t: 14, b: 14 };
+function sideGeom() {
+  const w = side.clientWidth, h = side.clientHeight;
+  return { w, h, x0: SIDE_PAD.l, x1: w - SIDE_PAD.r, y: (v) => SIDE_PAD.t + (V_MAX - v) / (V_MAX - V_MIN) * (h - SIDE_PAD.t - SIDE_PAD.b) };
+}
+function layerTint(k, a) {
+  const c = [0, 0.33, 0.67].map((o) => Math.round(255 * (0.55 + 0.45 * Math.cos(6.2832 * (k * 0.19 + o)))));
+  return `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+}
+function drawSide() {
+  const dpr = window.devicePixelRatio || 1, G = sideGeom();
+  if (!G.w) return;
+  if (side.width !== Math.round(G.w * dpr) || side.height !== Math.round(G.h * dpr)) { side.width = Math.round(G.w * dpr); side.height = Math.round(G.h * dpr); }
+  const c = side.getContext("2d"), css = getComputedStyle(document.documentElement);
+  const fg = css.getPropertyValue("--fg").trim(), muted = css.getPropertyValue("--muted").trim(), rule = css.getPropertyValue("--rule").trim();
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, G.w, G.h);
+  c.font = "500 11px Inter, system-ui, sans-serif"; c.textBaseline = "middle";
+  // Behind the page
+  c.fillStyle = rule; c.globalAlpha = 0.45;
+  c.fillRect(G.x0, G.y(0), G.x1 - G.x0, G.y(V_MIN) - G.y(0));
+  c.globalAlpha = 1; c.fillStyle = muted; c.fillText("Behind", 10, (G.y(0) + G.y(V_MIN)) / 2);
+  // Layers as bands, from the page up
+  const dome = domeMax(), step = layerStepPx();
+  const layers = [...usedLayers].sort((a, b) => a - b);
+  const labelYs = [];
+  for (const k of layers) {
+    const yb = G.y(pxToDepth(k * step)), yt = G.y(pxToDepth(k * step + dome));
+    c.fillStyle = k === 0 ? "rgba(140,150,160,0.28)" : layerTint(k, 0.5);
+    c.fillRect(G.x0, yt, G.x1 - G.x0, Math.max(2, yb - yt));
+    let ly = (yb + yt) / 2;
+    for (const p of labelYs) if (Math.abs(ly - p) < 13) ly = p - 13;
+    labelYs.push(ly);
+    c.fillStyle = fg; c.fillText(k === 0 ? "Page shapes" : "Layer " + k, 10, ly);
+  }
+  // Page line
+  c.strokeStyle = fg; c.lineWidth = 2;
+  c.beginPath(); c.moveTo(G.x0, G.y(0)); c.lineTo(G.x1, G.y(0)); c.stroke();
+  // Arrow hint: toward you
+  c.fillStyle = muted; c.fillText("↑ toward you", 10, G.y(V_MAX) + 4);
+  // Lights
+  S.lights.forEach((l, k) => {
+    const x = G.x0 + (l.x + MARGIN) / SPAN * (G.x1 - G.x0), y = G.y(Math.max(V_MIN, Math.min(V_MAX, l.v)));
+    c.beginPath(); c.arc(x, y, 11, 0, Math.PI * 2);
+    c.fillStyle = l.c; c.fill();
+    c.lineWidth = 2.5; c.strokeStyle = "#1c2127"; if (l.v < 0) c.setLineDash([3, 2]); c.stroke(); c.setLineDash([]);
+    if (k === S.sel) { c.beginPath(); c.arc(x, y, 15, 0, Math.PI * 2); c.strokeStyle = css.getPropertyValue("--accent").trim(); c.lineWidth = 3; c.stroke(); }
+    c.fillStyle = "#1c2127"; c.font = "700 11px Inter, system-ui, sans-serif"; c.textAlign = "center";
+    c.fillText(String(k + 1), x, y + 0.5); c.textAlign = "left"; c.font = "500 11px Inter, system-ui, sans-serif";
+  });
+}
+// Side view dragging: grab a light (or tap empty space to send the selected light there).
+side.addEventListener("pointerdown", (ev) => {
+  ev.preventDefault();
+  const G = sideGeom(), r = side.getBoundingClientRect();
+  const px = ev.clientX - r.left, py = ev.clientY - r.top;
+  let k = -1, best = 26;
+  S.lights.forEach((l, j) => {
+    const x = G.x0 + (l.x + MARGIN) / SPAN * (G.x1 - G.x0), y = G.y(l.v);
+    const dd = Math.hypot(px - x, py - y); if (dd < best) { best = dd; k = j; }
+  });
+  if (k < 0) k = S.sel;
+  selectLight(k);
+  side.setPointerCapture(ev.pointerId);
+  const move = (e) => {
+    const qx = e.clientX - r.left, qy = e.clientY - r.top, l = S.lights[k];
+    l.x = Math.min(1 + MARGIN, Math.max(-MARGIN, (qx - G.x0) / (G.x1 - G.x0) * SPAN - MARGIN));
+    l.v = Math.min(V_MAX, Math.max(V_MIN, V_MAX - (qy - SIDE_PAD.t) / (G.h - SIDE_PAD.t - SIDE_PAD.b) * (V_MAX - V_MIN)));
+    const slider = $("lightDepth" + k); if (slider) slider.value = l.v;
+    placeHandle(k); redraw();
+  };
+  move(ev);
+  const up = () => { side.removeEventListener("pointermove", move); side.removeEventListener("pointerup", up); side.removeEventListener("pointercancel", up); };
+  side.addEventListener("pointermove", move); side.addEventListener("pointerup", up); side.addEventListener("pointercancel", up);
+});
+window.addEventListener("resize", () => redraw());
+function syncDepthOutputs() {
+  S.lights.forEach((l, k) => { const o = $("lightDepth" + k + "Out"); if (o) o.textContent = depthLabel(l.v); });
+}
 const redraw = () => { dirty = true; };
 function hexRGB(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
 
@@ -596,17 +721,21 @@ function processImage() {
 
   // Label each enclosed shape so it can be put on a layer.
   label = new Int32Array(N).fill(-1); regionCount = 0;
-  const q = new Int32Array(N);
+  const q = new Int32Array(N), reps = [];
   for (let s = 0; s < N; s++) {
     if (wall[s] || bg[s] || label[s] >= 0) continue;
     let qh = 0, qt = 0; q[qt++] = s; label[s] = regionCount;
+    let best = s;  // the shape's deepest-inside pixel, used as its "handle"
     while (qh < qt) {
       const i = q[qh++], x = i % W;
+      if (d[i] > d[best]) best = i;
       const nb = [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W];
       for (const j of nb) if (j >= 0 && j < N && !wall[j] && !bg[j] && label[j] < 0) { label[j] = regionCount; q[qt++] = j; }
     }
+    reps.push(best);
     regionCount++;
   }
+  regionRep = Int32Array.from(reps);
   // Give the line pixels to the nearest shape, so a raised shape's outline rises with it.
   { let qh = 0, qt = 0;
     for (let i = 0; i < N; i++) if (label[i] >= 0) q[qt++] = i;
@@ -642,19 +771,39 @@ function regionAt(u, v) {
   return -1;
 }
 
-// Write each pixel's layer into the field texture and upload it.
+// After (re)detecting shapes: rebuild each shape's layer from the saved picks, and clear the selection.
 function applyLayers() {
   if (!field) return;
-  const layerOf = new Uint8Array(regionCount);
+  layerOf = new Uint8Array(regionCount);
+  selected = new Uint8Array(regionCount);
   for (const p of S.picks) { const r = regionAt(p.u, p.v); if (r >= 0) layerOf[r] = p.layer; }
-  topLayer = 0;
+  writeField();
+}
+
+// Save layers as one point per raised shape, so they survive re-detecting lines.
+function savePicks() {
+  S.picks = [];
+  for (let r = 0; r < regionCount; r++) if (layerOf[r] > 0) {
+    const i = regionRep[r];
+    S.picks.push({ u: (i % W) / (W - 1), v: Math.floor(i / W) / (H - 1), layer: layerOf[r] });
+  }
+}
+
+// Write each pixel's layer (+128 if selected) into the field texture and upload it.
+function writeField() {
+  fieldDirty = false;
+  if (!field) return;
+  topLayer = 0; usedLayers = new Set([0]);
+  for (let r = 0; r < regionCount; r++) { usedLayers.add(layerOf[r]); if (layerOf[r] > topLayer) topLayer = layerOf[r]; }
   for (let i = 0, N = W * H; i < N; i++) {
-    const L = label[i] >= 0 ? layerOf[label[i]] : 0;
-    field[i * 4 + 2] = L; if (L > topLayer) topLayer = L;
+    const r = label[i];
+    field[i * 4 + 2] = r >= 0 ? layerOf[r] + (selected[r] ? 128 : 0) : 0;
   }
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texField);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, field);
+  let n = 0; for (let r = 0; r < regionCount; r++) n += selected[r];
+  $("selCount").textContent = n === 0 ? "No shapes selected" : n === 1 ? "1 shape selected" : n + " shapes selected";
   redraw();
 }
 
@@ -736,7 +885,8 @@ function placeHandle(k) {
   el.classList.toggle("sel", k === S.sel);
   // Ring showing the light's actual size on the picture.
   const M = Math.max(W, H) || 1;
-  g.hidden = l.r < 0.004;
+  el.hidden = S.layerMode;
+  g.hidden = S.layerMode || l.r < 0.004;
   g.style.left = left; g.style.top = top;
   g.style.width = (2 * l.r * M / (W || 1) / SPAN * 100) + "%";
   g.style.height = (2 * l.r * M / (H || 1) / SPAN * 100) + "%";
@@ -768,45 +918,73 @@ function buildHandles() {
   });
 }
 stage.addEventListener("click", (ev) => {
+  if (S.layerMode) return;
   const [u, v] = stageToUV(ev);
-  if (S.layerMode) {
-    if (!label || u < 0 || v < 0 || u > 1 || v > 1) return;
-    const r = regionAt(u, v);
-    if (r < 0) { statusEl.textContent = "That spot isn't inside a closed shape."; return; }
-    statusEl.textContent = "";
-    S.picks = S.picks.filter((p) => regionAt(p.u, p.v) !== r);
-    S.picks.push({ u, v, layer: S.brush });
-    applyLayers();
-    return;
-  }
   const l = S.lights[S.sel]; if (!l) return;
   l.x = u; l.y = v; placeHandle(S.sel); redraw();
 });
 
+// Selecting shapes: tap toggles one shape; dragging adds every shape the finger passes over.
+const insidePage = (u, v) => u >= 0 && v >= 0 && u <= 1 && v <= 1;
+stage.addEventListener("pointerdown", (ev) => {
+  if (!S.layerMode || !label) return;
+  ev.preventDefault();
+  stage.setPointerCapture(ev.pointerId);
+  const sx = ev.clientX, sy = ev.clientY;
+  const [u0, v0] = stageToUV(ev);
+  const first = insidePage(u0, v0) ? regionAt(u0, v0) : -1;
+  let dragging = false;
+  const move = (e) => {
+    if (!dragging && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) { dragging = true; if (first >= 0) selected[first] = 1; fieldDirty = true; }
+    if (!dragging) return;
+    const [u, v] = stageToUV(e);
+    if (!insidePage(u, v)) return;
+    const r = regionAt(u, v);
+    if (r >= 0 && !selected[r]) { selected[r] = 1; fieldDirty = true; }
+  };
+  const up = () => {
+    stage.removeEventListener("pointermove", move); stage.removeEventListener("pointerup", up); stage.removeEventListener("pointercancel", up);
+    if (dragging) return;
+    if (first < 0) { statusEl.textContent = "That spot isn't inside a closed shape."; return; }
+    statusEl.textContent = "";
+    selected[first] ^= 1; fieldDirty = true;
+  };
+  stage.addEventListener("pointermove", move); stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
+});
+
 const HINTS = {
-  lights: "Drag the numbered circles to move lights. Tap the picture to move the selected light there. The dotted border is off the page, so lights can sit out there too.",
-  layers: "Pick a layer in the Layers section, then tap shapes to put them on it. Shapes are tinted by layer while you do this.",
+  lights: "Drag the numbered circles to move lights across the page. Tap the picture to move the selected light there. Use the side view in Lights to move a light in front of or behind layers.",
+  layers: "Tap shapes to select them, or drag across the picture to select lots at once. Then choose a layer in the Layers section. Shapes are tinted by layer while you're here.",
 };
 function setTapMode(layers) {
   S.layerMode = layers;
   $("tapLights").setAttribute("aria-pressed", String(!layers));
   $("tapLayers").setAttribute("aria-pressed", String(layers));
   stage.classList.toggle("layering", layers);
+  handles.forEach((h) => h.hidden = layers);
+  glows.forEach((g, k) => g.hidden = layers || S.lights[k].r < 0.004);
   $("hint").textContent = layers ? HINTS.layers : HINTS.lights;
   redraw();
 }
 $("tapLights").addEventListener("click", () => setTapMode(false));
 $("tapLayers").addEventListener("click", () => setTapMode(true));
 
-const brushBtns = document.querySelectorAll("#brush button");
-function setBrush(n) { S.brush = n; brushBtns.forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.layer === n))); }
-brushBtns.forEach((b) => b.addEventListener("click", () => { setBrush(+b.dataset.layer); if (!S.layerMode) setTapMode(true); }));
-$("resetLayers").addEventListener("click", () => { S.picks = []; applyLayers(); });
+$("selAll").addEventListener("click", () => { selected.fill(1); fieldDirty = true; if (!S.layerMode) setTapMode(true); });
+$("selInvert").addEventListener("click", () => { for (let r = 0; r < regionCount; r++) selected[r] ^= 1; fieldDirty = true; if (!S.layerMode) setTapMode(true); });
+$("selClear").addEventListener("click", () => { selected.fill(0); fieldDirty = true; });
+document.querySelectorAll("#putLayer button").forEach((b) => b.addEventListener("click", () => {
+  let n = 0; for (let r = 0; r < regionCount; r++) if (selected[r]) { layerOf[r] = +b.dataset.layer; n++; }
+  if (!n) { statusEl.textContent = "Select some shapes first: tap \"Select shapes\" under the picture."; return; }
+  statusEl.textContent = "";
+  savePicks(); fieldDirty = true;
+}));
+$("resetLayers").addEventListener("click", () => { layerOf.fill(0); savePicks(); fieldDirty = true; });
 
 function selectLight(k) {
   S.sel = k;
   handles.forEach((_, j) => placeHandle(j));
   document.querySelectorAll(".light").forEach((el, j) => el.classList.toggle("sel", j === k));
+  redraw();
 }
 
 function sliderRow(id, label, min, max, step, val, fmt, on) {
@@ -838,7 +1016,7 @@ function buildLightList() {
     card.appendChild(head);
     card.appendChild(sliderRow("lightInt" + k, "Brightness", 0, 2, 0.01, l.i, (v) => Math.round(v * 100) + "%", (v) => { l.i = v; redraw(); }));
     card.appendChild(sliderRow("lightSize" + k, "Size (bigger = softer shadows)", 0, 0.2, 0.002, l.r, sizeLabel, (v) => { l.r = v; placeHandle(k); redraw(); }));
-    card.appendChild(sliderRow("lightDepth" + k, "Depth in scene", -1, 4, 0.01, l.v, depthLabel, (v) => { l.v = v; placeHandle(k); redraw(); }));
+    card.appendChild(sliderRow("lightDepth" + k, "Depth (or drag it in the side view)", V_MIN, V_MAX, 0.01, l.v, depthLabel, (v) => { l.v = v; placeHandle(k); redraw(); }));
     card.addEventListener("pointerdown", () => { if (S.sel !== k) selectLight(k); });
     list.appendChild(card);
   });
@@ -850,7 +1028,7 @@ $("addLight").addEventListener("click", () => {
   if (S.lights.length >= MAXL) return;
   const spots = [[0.12, 0.08], [0.95, 0.15], [0.9, 0.95], [0.05, 0.9]];
   const k = S.lights.length;
-  S.lights.push({ x: spots[k][0], y: spots[k][1], v: 2.2, i: 0.5, c: COLORS[k], r: 0.05 });
+  S.lights.push({ x: spots[k][0], y: spots[k][1], v: 3.6, i: 0.5, c: COLORS[k], r: 0.05 });
   S.sel = k; rebuildLights(); redraw();
 });
 
@@ -914,7 +1092,6 @@ try {
   return;
 }
 setMode(S.mode);
-setBrush(S.brush);
 setTapMode(false);
 rebuildLights();
 loadExample();
