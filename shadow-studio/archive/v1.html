@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Shadow Study 2</title>
+<title>Shadow Study</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -81,13 +81,6 @@ h2 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; colo
   touch-action: none; cursor: grab; z-index: 2;
 }
 .handle.sel { box-shadow: 0 0 0 2px #fff, 0 0 0 6px var(--accent), 0 2px 8px rgba(0,0,0,0.4); }
-.handle.behind { border-style: dashed; opacity: 0.75; }
-.glow {
-  position: absolute; border-radius: 50%; pointer-events: none; z-index: 1;
-  transform: translate(-50%, -50%);
-  border: 1.5px dashed rgba(255,255,255,0.9); outline: 1px dashed rgba(0,0,0,0.35);
-  mix-blend-mode: normal;
-}
 .handle:active { cursor: grabbing; }
 .stage-tools { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .hint { color: var(--muted); font-size: 0.85rem; text-align: center; margin: 0; max-width: 60ch; }
@@ -157,7 +150,6 @@ details[open] summary { margin-bottom: 10px; }
         <button class="btn" id="addLight" type="button">+ Add light</button>
       </div>
       <div id="lightList" class="group"></div>
-      <p class="note">Depth is measured against the shapes: 0 is the page, 1 is the top of the tallest shape. Between 0 and 1 the light sits down among the shapes. Below 0 it's behind everything and only lights the outlines.</p>
       <div class="field">
         <label for="ambient">Room light (fills shadows)</label><output id="ambientOut"></output>
         <input id="ambient" type="range" min="0" max="0.8" step="0.01">
@@ -173,6 +165,10 @@ details[open] summary { margin-bottom: 10px; }
       <div class="field">
         <label for="round">Roundness (low = rounder edges)</label><output id="roundOut"></output>
         <input id="round" type="range" min="0.25" max="1" step="0.01">
+      </div>
+      <div class="field">
+        <label for="soft">Shadow edges: soft to hard</label><output id="softOut"></output>
+        <input id="soft" type="range" min="1" max="40" step="0.5">
       </div>
     </div>
 
@@ -215,9 +211,7 @@ details[open] summary { margin-bottom: 10px; }
       <ul class="tips">
         <li>The side of a shape facing a light is brightest. The far side turns into the core shadow.</li>
         <li>Cast shadows fall away from the light, onto whatever sits next to or under the shape.</li>
-        <li>Lower a light's depth to get long shadows. Raise it to get short ones.</li>
-        <li>A bigger light makes softer shadow edges, and the blur grows the farther the shadow falls from the shape.</li>
-        <li>Put a light behind the scene to see rim light: a bright outline on the edges facing it.</li>
+        <li>Lower a light's height to get long shadows. Raise it to get short ones.</li>
         <li>A second, dimmer light (a cool blue works well) acts like light bouncing back in from the room.</li>
       </ul>
     </details>
@@ -232,10 +226,9 @@ const SPAN = 1 + 2 * MARGIN;
 const COLORS = ["#fff3dc", "#9cc4ff", "#ffb59e", "#c9f5c0"];
 
 const S = {
-  // v = depth in scene (slider value), r = light radius as a fraction of the image's long side
-  lights: [{ x: 0.12, y: 0.08, v: 2.6, i: 1.0, c: COLORS[0], r: 0.03 }],
+  lights: [{ x: 0.12, y: 0.08, z: 0.45, i: 1.0, c: COLORS[0] }],
   sel: 0,
-  ambient: 0.22, depth: 0.9, round: 0.5,
+  ambient: 0.22, depth: 0.9, round: 0.5, soft: 10,
   mode: 1, steps: 0,
   sens: 22, gap: 1, smooth: 5, flatBg: true,
   compare: false,
@@ -257,10 +250,9 @@ precision mediump float;
 #endif
 uniform sampler2D uImg, uField;
 uniform vec2 uSize;
-uniform float uDepth, uRound, uR, uAmbient, uMaxH, uMarch, uSteps, uMode, uCompare, uUnit;
+uniform float uDepth, uRound, uR, uAmbient, uSoft, uMaxH, uMarch, uSteps, uMode, uCompare;
 uniform vec4 uL[4];
 uniform vec3 uC[4];
-uniform float uSz[4];
 uniform int uN;
 
 float H(vec2 p){
@@ -291,27 +283,9 @@ void main(){
   for (int i = 0; i < 4; i++) {
     if (i >= uN) break;
     vec4 L = uL[i];
-    float rad = uSz[i];
-    if (L.z < 0.0) {
-      // Behind the scene: light only catches the edges that face it (rim light).
-      vec2 dxy = L.xy - p;
-      float dl = length(dxy);
-      float edge = clamp((1.0 - N.z) * 2.2, 0.0, 1.0);
-      float nl = length(N.xy);
-      float facing = (nl > 1e-4 && dl > 1.0) ? max(dot(N.xy / nl, dxy / dl), 0.0) : 1.0;
-      facing = mix(1.0, facing, clamp(dl / (uUnit * 4.0 + rad * 2.0), 0.0, 1.0));
-      float k = mix(2.6, 0.8, clamp(rad / (uUnit * 3.0), 0.0, 1.0));
-      float fall = 1.0 / (1.0 - L.z / (uUnit * 3.0));
-      acc += uC[i] * L.w * 2.2 * pow(edge, k) * facing * fall;
-      continue;
-    }
     vec3 P = vec3(p, h + 0.5);
     vec3 D = L.xyz - P;
-    float dist = length(D);
-    // Angular radius of the light as seen from this point: bigger = softer.
-    float a = max(rad, 0.4) / max(dist, 1.0);
-    float w = min(a, 0.5);
-    float diff = clamp((dot(N, D / dist) + w) / (1.0 + w), 0.0, 1.0);
+    float diff = max(dot(N, normalize(D)), 0.0);
     float sh = 1.0;
     float d2 = length(D.xy);
     if (diff > 0.0 && d2 > 1.0) {
@@ -321,15 +295,13 @@ void main(){
         float t = float(j + 1) / 44.0;
         float s = 1.0 + (maxS - 1.0) * t * t;
         vec3 q = P + dir * s;
-        if (q.z > uMaxH + rad) break;
+        if (q.z > uMaxH) break;
         float dz = q.z - H(q.xy);
-        // How much of the light's disc this occluder covers (0.5 = half).
-        float slope = dz / (s * length(vec3(1.0, 0.0, dir.z)));
-        sh = min(sh, clamp(0.5 + 0.5 * slope / a, 0.0, 1.0));
-        if (sh <= 0.001) break;
+        if (dz < 0.0) { sh = 0.0; break; }
+        sh = min(sh, uSoft * dz / s);
       }
     }
-    acc += uC[i] * L.w * diff * sh;
+    acc += uC[i] * L.w * diff * clamp(sh, 0.0, 1.0);
   }
 
   if (uSteps > 1.5) {
@@ -360,7 +332,7 @@ function initGL() {
   const a = gl.getAttribLocation(prog, "a");
   gl.enableVertexAttribArray(a);
   gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-  ["uImg","uField","uSize","uDepth","uRound","uR","uAmbient","uMaxH","uMarch","uSteps","uMode","uCompare","uUnit","uL","uC","uSz","uN"]
+  ["uImg","uField","uSize","uDepth","uRound","uR","uAmbient","uSoft","uMaxH","uMarch","uSteps","uMode","uCompare","uL","uC","uN"]
     .forEach((n) => uni[n] = gl.getUniformLocation(prog, n));
   const mk = (filter) => {
     const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
@@ -377,45 +349,30 @@ function initGL() {
 
 function render() {
   if (!gl || !W) return;
-  const M = Math.max(W, H), R = 0.05 * M, unit = sceneUnit();
+  const M = Math.max(W, H), R = 0.05 * M;
   gl.viewport(0, 0, W, H);
-  gl.uniform1f(uni.uUnit, unit);
   gl.uniform2f(uni.uSize, W, H);
   gl.uniform1f(uni.uDepth, S.depth);
   gl.uniform1f(uni.uRound, S.round);
   gl.uniform1f(uni.uR, R);
   gl.uniform1f(uni.uAmbient, S.ambient);
-  gl.uniform1f(uni.uMaxH, tallest() + 1);
+  gl.uniform1f(uni.uSoft, S.soft);
+  gl.uniform1f(uni.uMaxH, S.depth * R * Math.pow(maxD / R, S.round) + 1);
   gl.uniform1f(uni.uMarch, 0.6 * M);
   gl.uniform1f(uni.uSteps, S.steps);
   gl.uniform1f(uni.uMode, S.mode);
   gl.uniform1f(uni.uCompare, S.compare ? 1 : 0);
-  const L = new Float32Array(16), C = new Float32Array(12), Z = new Float32Array(4);
+  const L = new Float32Array(16), C = new Float32Array(12);
   S.lights.forEach((l, k) => {
-    L.set([l.x * W, l.y * H, depthToT(l.v) * unit, l.i], k * 4);
+    L.set([l.x * W, l.y * H, l.z * M, l.i], k * 4);
     C.set(hexRGB(l.c), k * 3);
-    Z[k] = l.r * M;
   });
-  gl.uniform4fv(uni.uL, L); gl.uniform3fv(uni.uC, C); gl.uniform1fv(uni.uSz, Z);
+  gl.uniform4fv(uni.uL, L); gl.uniform3fv(uni.uC, C);
   gl.uniform1i(uni.uN, S.lights.length);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texImg);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texField);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
-// Height of the tallest shape, in pixels.
-function tallest() { const R = 0.05 * Math.max(W, H); return S.depth * R * Math.pow(maxD / R, S.round); }
-// One "scene unit" = height of the tallest shape (with a floor so flat scenes still work).
-function sceneUnit() { return Math.max(tallest(), 0.03 * Math.max(W, H)); }
-// Slider value -> depth in scene units. Linear up to 1 (the tops), then stretches so the top of the slider is well overhead.
-function depthToT(v) { return v <= 1 ? v : 1 + 2.7 * (v - 1) * (v - 1); }
-function depthLabel(v) {
-  const t = depthToT(v);
-  if (v < 0) return "behind the scene";
-  if (v < 0.9) return "among the shapes (" + t.toFixed(2) + ")";
-  if (v <= 1.1) return "level with the tops";
-  return t.toFixed(1) + "× shape height";
-}
-function sizeLabel(r) { return r < 0.005 ? "pinpoint" : r < 0.03 ? "small" : r < 0.08 ? "medium" : r < 0.14 ? "large" : "huge"; }
 function loop() { if (dirty) { dirty = false; render(); } requestAnimationFrame(loop); }
 const redraw = () => { dirty = true; };
 function hexRGB(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
@@ -569,7 +526,6 @@ function setSource(drawable, sw, sh) {
   cx.drawImage(drawable, 0, 0, W, H);
   canvas.width = W; canvas.height = H;
   stage.style.setProperty("--ar", (W / H).toFixed(4));
-  handles.forEach((_, j) => placeHandle(j));
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texImg);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvas);
@@ -613,23 +569,13 @@ function examplePage() {
 }
 
 /* ---------- Light handles and list ---------- */
-const handles = [], glows = [];
+const handles = [];
 function placeHandle(k) {
-  const l = S.lights[k], el = handles[k], g = glows[k];
-  const left = ((l.x + MARGIN) / SPAN * 100) + "%", top = ((l.y + MARGIN) / SPAN * 100) + "%";
-  el.style.left = left; el.style.top = top;
+  const l = S.lights[k], el = handles[k];
+  el.style.left = ((l.x + MARGIN) / SPAN * 100) + "%";
+  el.style.top = ((l.y + MARGIN) / SPAN * 100) + "%";
   el.style.background = l.c;
-  // Handles get bigger as the light comes toward you and dashed when it's behind the scene.
-  el.style.transform = "scale(" + (l.v < 0 ? 0.8 : 0.8 + 0.12 * Math.min(l.v, 4)).toFixed(2) + ")";
-  el.classList.toggle("behind", l.v < 0);
   el.classList.toggle("sel", k === S.sel);
-  // Ring showing the light's actual size on the picture.
-  const M = Math.max(W, H) || 1;
-  g.hidden = l.r < 0.004;
-  g.style.left = left; g.style.top = top;
-  g.style.width = (2 * l.r * M / (W || 1) / SPAN * 100) + "%";
-  g.style.height = (2 * l.r * M / (H || 1) / SPAN * 100) + "%";
-  g.style.background = "radial-gradient(circle, " + l.c + "88 0%, " + l.c + "33 65%, " + l.c + "00 100%)";
 }
 function stageToUV(ev) {
   const r = stage.getBoundingClientRect();
@@ -638,10 +584,7 @@ function stageToUV(ev) {
 }
 function buildHandles() {
   handles.forEach((h) => h.remove()); handles.length = 0;
-  glows.forEach((g) => g.remove()); glows.length = 0;
   S.lights.forEach((l, k) => {
-    const glow = document.createElement("div");
-    glow.className = "glow"; stage.appendChild(glow); glows.push(glow);
     const el = document.createElement("div");
     el.className = "handle"; el.textContent = k + 1;
     el.setAttribute("aria-label", "Light " + (k + 1));
@@ -695,8 +638,7 @@ function buildLightList() {
     }
     card.appendChild(head);
     card.appendChild(sliderRow("lightInt" + k, "Brightness", 0, 2, 0.01, l.i, (v) => Math.round(v * 100) + "%", (v) => { l.i = v; redraw(); }));
-    card.appendChild(sliderRow("lightSize" + k, "Size (bigger = softer shadows)", 0, 0.2, 0.002, l.r, sizeLabel, (v) => { l.r = v; placeHandle(k); redraw(); }));
-    card.appendChild(sliderRow("lightDepth" + k, "Depth in scene", -1, 4, 0.01, l.v, depthLabel, (v) => { l.v = v; placeHandle(k); redraw(); }));
+    card.appendChild(sliderRow("lightZ" + k, "Height above page", 0.03, 1.5, 0.01, l.z, (v) => v < 0.15 ? "low" : v < 0.5 ? "medium" : "high", (v) => { l.z = v; redraw(); }));
     card.addEventListener("pointerdown", () => { if (S.sel !== k) selectLight(k); });
     list.appendChild(card);
   });
@@ -708,7 +650,7 @@ $("addLight").addEventListener("click", () => {
   if (S.lights.length >= MAXL) return;
   const spots = [[0.12, 0.08], [0.95, 0.15], [0.9, 0.95], [0.05, 0.9]];
   const k = S.lights.length;
-  S.lights.push({ x: spots[k][0], y: spots[k][1], v: 2.2, i: 0.5, c: COLORS[k], r: 0.05 });
+  S.lights.push({ x: spots[k][0], y: spots[k][1], z: 0.35, i: 0.5, c: COLORS[k] });
   S.sel = k; rebuildLights(); redraw();
 });
 
@@ -722,6 +664,7 @@ const pct = (v) => Math.round(v * 100) + "%";
 bindRange("ambient", "ambient", pct, redraw);
 bindRange("depth", "depth", (v) => v.toFixed(2), redraw);
 bindRange("round", "round", (v) => v.toFixed(2), redraw);
+bindRange("soft", "soft", (v) => v < 6 ? "soft" : v < 18 ? "medium" : "hard", redraw);
 bindRange("steps", "steps", (v) => v < 2 ? "smooth" : v + " tones", redraw);
 bindRange("sens", "sens", (v) => String(v), () => reprocess());
 bindRange("gap", "gap", (v) => v + " px", () => reprocess());
