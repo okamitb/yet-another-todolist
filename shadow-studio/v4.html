@@ -197,6 +197,10 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
         <label for="bright">Brightness</label><output id="brightOut"></output>
         <input id="bright" type="range" min="0.2" max="3" step="0.01">
       </div>
+      <div class="field">
+        <label for="ambient">Bounce light: how much shadows get filled in</label><output id="ambientOut"></output>
+        <input id="ambient" type="range" min="0" max="0.8" step="0.01">
+      </div>
     </div>
 
     <div class="group reading-box">
@@ -297,7 +301,7 @@ uniform vec4 uL[4];
 uniform vec3 uLC[4];
 uniform float uSz[4];
 uniform int uN;
-uniform float uAmbient, uReach, uSteps, uMode, uCompare, uTint, uSamples, uOut;
+uniform float uAmbient, uReach, uSteps, uMode, uCompare, uTint, uSamples, uOut, uSeed;
 uniform float uSun[4];
 uniform vec3 uCenter;
 
@@ -416,7 +420,7 @@ void main(){
 
   float clear = 1.0 - op0;
   vec3 Ps = P + N * (0.002 * P.z);
-  float rot = hash(p) * 6.2832;
+  float rot = hash(p + uSeed * vec2(17.31, 9.17)) * 6.2832;
   vec3 acc = vec3(uAmbient);
   for (int i = 0; i < 4; i++) {
     if (i >= uN) break;
@@ -462,7 +466,7 @@ void main(){
 }`;
 
 function initGL() {
-  gl = canvas.getContext("webgl", { antialias: false, premultipliedAlpha: false });
+  gl = canvas.getContext("webgl", { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
   if (!gl) return false;
   const sh = (type, src) => {
     const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
@@ -482,7 +486,7 @@ function initGL() {
   gl.enableVertexAttribArray(a);
   gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
   ["uImg","uField","uObj","uProp","uSize","uF","uYh","uCx","uHc","uWD","uZmax","uWN","uObjZ","uObjT","uNObj","uL","uLC","uSz","uN",
-   "uAmbient","uReach","uSteps","uMode","uCompare","uTint","uSamples","uOut","uSun","uCenter"].forEach((n) => uni[n] = gl.getUniformLocation(prog, n));
+   "uAmbient","uReach","uSteps","uMode","uCompare","uTint","uSamples","uOut","uSun","uCenter","uSeed"].forEach((n) => uni[n] = gl.getUniformLocation(prog, n));
   const mk = (filter) => {
     const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
@@ -519,7 +523,12 @@ function render() {
   gl.uniform1f(uni.uSteps, S.steps); gl.uniform1f(uni.uMode, S.mode);
   gl.uniform1f(uni.uCompare, S.compare ? 1 : 0);
   gl.uniform1f(uni.uTint, S.tap === "lights" ? 0 : 1);
-  gl.uniform1f(uni.uSamples, fast ? 1 : 6);
+  gl.uniform1f(uni.uSamples, fast ? 1 : 4);
+  // Each refinement pass uses a different pattern of points on the light and is blended into the
+  // picture so far, so soft shadows smooth out over a second instead of looking grainy.
+  gl.uniform1f(uni.uSeed, accum);
+  if (accum === 0) gl.disable(gl.BLEND);
+  else { gl.enable(gl.BLEND); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); gl.blendColor(0, 0, 0, 1 / (accum + 1)); }
   [texImg, texField, texObj, texProp].forEach((t, k) => { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, t); });
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
@@ -780,7 +789,8 @@ const redraw = () => { dirty = true; };
 function loop() {
   if (objDirty) { objDirty = false; computeObjects(); texDirty = true; updateLight(); }
   if (texDirty) writeTextures();
-  if (dirty) { dirty = false; updateLight(); render(); placeHandle(); syncOutputs(); }
+  if (dirty) { dirty = false; accum = 0; updateLight(); render(); accum = 1; placeHandle(); syncOutputs(); }
+  else if (!fast && accum > 0 && accum < 20) { render(); accum++; }
   requestAnimationFrame(loop);
 }
 
@@ -831,6 +841,7 @@ function syncOutputs() {
   $("depthOut").textContent = depthWords();
   $("sizeOut").textContent = sizeWords(l.s);
   $("brightOut").textContent = Math.round(l.i * 100) + "%";
+  $("ambientOut").textContent = S.ambient < 0.03 ? "none (black shadows)" : S.ambient < 0.15 ? "a little" : S.ambient < 0.35 ? "some" : "a lot";
 }
 
 const handle = document.createElement("div"), glow = document.createElement("div");
@@ -874,6 +885,10 @@ function bindSlider(id, key, after) {
   el.addEventListener("change", endFast);
 }
 bindSlider("depth", "t"); bindSlider("size", "s"); bindSlider("bright", "i");
+// Bounce light is for the whole scene, not the lamp: light reflected off walls, desk and ceiling that fills in shadows.
+{ const el = $("ambient"); el.value = S.ambient;
+  el.addEventListener("input", () => { S.ambient = +el.value; redraw(); });
+  el.addEventListener("pointerdown", startFast); el.addEventListener("change", endFast); }
 function syncSliders() { $("depth").value = S.lights[0].t; $("size").value = S.lights[0].s; $("bright").value = S.lights[0].i; }
 
 /* ---------- Reading the picture with Claude ---------- */
@@ -882,9 +897,10 @@ const PROMPT = (n) => `This is a photo of a coloring book page (black line art, 
 For EVERY number, decide what that shape is:
 - "wall": part of a back wall or other vertical background surface (including window frames, and pictures or posters that hang flat on the wall)
 - "glass": a see-through window pane in the wall, that daylight could shine through
+- "view": the outside world seen THROUGH a window or open doorway (distant sky, clouds, mountains, garden, trees or buildings outside). Indoor scenes only. Never mark these as objects; they are far away beyond the wall.
 - "floor": part of the floor, ground, table or desk top that things rest on (including flat things lying on it, like paper or a phone lying flat)
 - "sky": sky (outdoor scenes only)
-- "object": part of a thing that stands up out of the scene and would cast its own shadow (a character, a mug, a plant, a lamp, a tree, a rock)
+- "object": part of a thing that stands up out of the scene and would cast its own shadow (a character, a mug, a plant, a lamp, a tree, a rock). For indoor scenes, only things inside the room.
 
 For objects, also say which thing it belongs to: give the same short name to every shape that is part of the same thing (all the parts of one character get one name).
 
@@ -986,7 +1002,7 @@ function applyReading(ans) {
   for (const g of numbered) {
     const v = String(shapesAns[g.n] || "").trim().toLowerCase();
     if (v.startsWith("object")) roleOf[g.r] = "obj:" + (v.split(":")[1] || "object").trim();
-    else if (v === "wall" || v === "floor" || v === "sky" || v === "glass") roleOf[g.r] = v;
+    else if (v === "wall" || v === "floor" || v === "sky" || v === "glass" || v === "view") roleOf[g.r] = v;
   }
   // Small unnumbered bits (eyes, dots) join the shape they share the most outline with.
   const adj = neighbours();
@@ -1006,22 +1022,20 @@ function applyReading(ans) {
   }
   const names = [...thingArea.keys()].sort((a, b) => thingArea.get(b) - thingArea.get(a)).slice(0, MAXO);
   objNames = [];
-  names.forEach((n, k) => objNames[k + 1] = n);
+  names.forEach((n, k) => objNames[k + 1] = n.replace(/[_-]+/g, " ").trim());
   objOf = new Uint8Array(regionCount);
   for (let r = 0; r < regionCount; r++) if (roleOf[r] && roleOf[r].startsWith("obj:")) {
     const k = names.indexOf(roleOf[r].slice(4)); if (k >= 0) objOf[r] = k + 1;
   }
   opOf = new Uint8Array(regionCount).fill(255);
-  for (let r = 0; r < regionCount; r++) if (roleOf[r] === "glass") { roleOf[r] = "wall"; opOf[r] = 25; }
-  // Where the wall meets the desk (or the ground meets the sky): fit a line to that boundary.
+  // Glass and the view through a window both sit on the wall but let light through.
+  for (let r = 0; r < regionCount; r++) if (roleOf[r] === "glass" || roleOf[r] === "view") { roleOf[r] = "wall"; opOf[r] = 25; }
+  // Where the wall meets the desk (or the ground meets the sky): the straight line that best keeps
+  // wall (or sky) above it and desk (or ground) below it, counting every pixel, so things standing
+  // in front of the real edge don't throw it off.
   const kind = (r) => r < 0 ? 0 : roleOf[r] === "wall" ? 1 : roleOf[r] === "floor" ? 2 : roleOf[r] === "sky" ? 3 : 0;
-  const top = S.outdoors ? 3 : 1, pts = [];
-  for (let x = 0; x < W; x += 2) for (let y = 1; y < H; y++) {
-    const a = kind(label[(y - 1) * W + x]), b = kind(label[y * W + x]);
-    if (a === top && b === 2) pts.push([x, y]);
-  }
-  const fit = fitLine(pts);
-  debugFit = { n: pts.length, fit, sample: pts.filter((_, i) => i % Math.max(1, Math.floor(pts.length / 25)) === 0) };
+  const fit = separatingLine(kind, S.outdoors ? 3 : 1, 2);
+  debugFit = fit;
   let eye = Number(ans.eye_level);
   if (!isFinite(eye)) eye = S.outdoors ? 0.35 : -0.35;
   if (S.outdoors) {
@@ -1039,7 +1053,35 @@ function applyReading(ans) {
   lastReading = ans;
   placeDefaultLight();
 }
-let lastReading = null, debugFit = null;
+let lastReading = null, debugFit = null, accum = 0;
+// Finds y = a + b*x that best separates "upper" pixels (wall/sky, above) from "lower" ones (desk/ground, below).
+// Tries a range of tilts; for each, sorts pixels by where a line of that tilt through them would cross the
+// middle, and picks the cut with the fewest pixels on the wrong side. Slight preference for a level line.
+function separatingLine(kind, upper, lower) {
+  const B = 2 * H, off = H / 2, cx = W / 2;
+  let best = null;
+  for (let bi = -7; bi <= 7; bi++) {
+    const b = bi * 0.05;
+    const up = new Float32Array(B), lo = new Float32Array(B);
+    let nUp = 0, nLo = 0;
+    for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) {
+      const k = kind(label[y * W + x]);
+      if (k !== upper && k !== lower) continue;
+      const c = Math.round(y - b * (x - cx) + off);
+      if (c < 0 || c >= B) continue;
+      if (k === upper) { up[c]++; nUp++; } else { lo[c]++; nLo++; }
+    }
+    if (nUp < 50 || nLo < 50) return null;
+    // cost(cut) = lower pixels above the cut + upper pixels at or below it
+    let loAbove = 0, upBelow = nUp;
+    for (let c = 0; c < B; c++) {
+      const cost = loAbove / nLo + upBelow / nUp + 0.3 * Math.abs(b);   // tilting has to earn its keep
+      if (!best || cost < best.cost) best = { cost, b, c: c - off };
+      loAbove += lo[c]; upBelow -= up[c];
+    }
+  }
+  return best ? { a: best.c - best.b * cx, b: best.b } : null;
+}
 // Least-squares line y = a + b*x, refit once without the worst outliers.
 function fitLine(pts) {
   if (pts.length < 12) return null;
