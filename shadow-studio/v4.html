@@ -1,0 +1,1158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Shadow Study 4</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: picture first (it is the work surface), controls stacked under it on phones, beside it on wide screens. */
+:root {
+  --bg: #eceef1;
+  --panel: #ffffff;
+  --fg: #1c2127;
+  --muted: #5b646e;
+  --rule: #d3d8de;
+  --accent: #e3a321;      /* lamp amber: lights and active things */
+  --accent-ink: #855700;  /* amber dark enough to read as text */
+  --margin-zone: #e2e5e9;
+  --font-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14171b; --panel: #1c2025; --fg: #e6e9ed; --muted: #9aa3ad; --rule: #2e343b;
+    --accent: #f0b43a; --accent-ink: #f0b43a; --margin-zone: #1a1e23; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14171b; --panel: #1c2025; --fg: #e6e9ed; --muted: #9aa3ad; --rule: #2e343b;
+  --accent: #f0b43a; --accent-ink: #f0b43a; --margin-zone: #1a1e23; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+/* Never let the page slide sideways; also stops double-tap zoom on phones. */
+html { overflow-x: hidden; touch-action: manipulation; }
+body { max-width: 100%; overflow-x: clip; }
+[hidden] { display: none !important; }
+body {
+  background: var(--bg); color: var(--fg);
+  font: 15px/1.5 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 12px 32px;
+}
+h1, h2 { font-family: var(--font-display); text-wrap: balance; margin: 0; }
+h1 { font-size: 1.45rem; letter-spacing: -0.01em; }
+h2 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-family: var(--font-body); font-weight: 600; }
+
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; max-width: 1200px; margin: 0 auto 12px; }
+.top p { margin: 2px 0 0; color: var(--muted); font-size: 0.9rem; }
+.btn {
+  font: 600 0.9rem var(--font-body); border-radius: 999px; padding: 10px 16px; cursor: pointer;
+  border: 1px solid var(--rule); background: var(--panel); color: var(--fg);
+  display: inline-flex; align-items: center; gap: 6px; min-height: 42px;
+  -webkit-user-select: none; user-select: none;
+}
+.btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.btn:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn:disabled { opacity: 0.45; cursor: default; }
+
+.layout { display: grid; gap: 16px; max-width: 1200px; margin: 0 auto; }
+@media (min-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr) 340px; align-items: start; } }
+
+.stage-wrap { min-width: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.stage {
+  position: relative; width: min(100%, calc(72vh * var(--ar, 1.3))); max-width: 100%;
+  aspect-ratio: var(--ar, 1.3);
+  background-color: var(--margin-zone);
+  background-image: radial-gradient(var(--rule) 1px, transparent 1px);
+  background-size: 14px 14px;
+  border-radius: var(--radius); overflow: hidden;
+}
+.stage canvas {
+  position: absolute; left: 9.677%; top: 9.677%; width: 80.645%; height: 80.645%;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.25); background: #fff;
+}
+.handle {
+  position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%;
+  border: 3px solid #1c2127; box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0,0,0,0.35);
+  display: grid; place-items: center; font: 700 13px var(--font-body); color: #1c2127;
+  touch-action: none; cursor: grab; z-index: 2;
+}
+.handle.sel { box-shadow: 0 0 0 2px #fff, 0 0 0 6px var(--accent), 0 2px 8px rgba(0,0,0,0.4); }
+.handle.behind { border-style: dashed; opacity: 0.75; }
+.glow {
+  position: absolute; border-radius: 50%; pointer-events: none; z-index: 1;
+  transform: translate(-50%, -50%);
+  border: 1.5px dashed rgba(255,255,255,0.9); outline: 1px dashed rgba(0,0,0,0.35);
+  mix-blend-mode: normal;
+}
+.handle:active { cursor: grabbing; }
+.stage-tools { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.hint { color: var(--muted); font-size: 0.85rem; text-align: center; margin: 0; max-width: 60ch; }
+.status { font-size: 0.85rem; color: var(--accent-ink); min-height: 1.3em; margin: 0; }
+
+.panel { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.group { display: flex; flex-direction: column; gap: 10px; }
+.group-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+.light {
+  border: 1px solid var(--rule); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; cursor: pointer;
+}
+.light.sel { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.light-head { display: flex; align-items: center; gap: 8px; }
+.light-head strong { flex: 1; font-weight: 600; }
+.dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #1c2127; display: grid; place-items: center; font: 700 11px var(--font-body); color: #1c2127; }
+.light-head input[type=color] { width: 36px; height: 30px; border: 1px solid var(--rule); border-radius: 6px; padding: 0; background: none; }
+.icon-btn { border: none; background: none; color: var(--muted); font-size: 1.3rem; line-height: 1; padding: 4px 8px; cursor: pointer; border-radius: 6px; }
+
+.field { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; }
+.field label { font-size: 0.88rem; }
+.field output { font-variant-numeric: tabular-nums; font-size: 0.82rem; color: var(--muted); }
+.field input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); height: 26px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+.seg button { border: none; background: none; color: var(--fg); font: 500 0.85rem var(--font-body); padding: 9px 4px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--rule); }
+.seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.check { display: flex; gap: 8px; align-items: center; font-size: 0.88rem; }
+.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.note { font-size: 0.84rem; color: var(--muted); margin: 0; }
+details summary { cursor: pointer; font-weight: 600; font-size: 0.88rem; }
+details[open] summary { margin-bottom: 10px; }
+.tips { margin: 0; padding-left: 1.1em; font-size: 0.86rem; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+.nogl { padding: 24px; text-align: center; }
+.tap-mode { flex: 1; min-width: 0; max-width: 320px; }
+.pin-row { display: flex; gap: 8px; align-items: stretch; width: 100%; justify-content: center; }
+.pin-row .btn { min-height: 0; padding: 8px 14px; }
+/* Keep the picture on screen while scrolling the settings. */
+.stage-wrap {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5;
+  background: var(--bg); padding-block: 8px 4px; gap: 6px;
+  border-bottom: 1px solid var(--rule);
+}
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.stage-wrap .stage { width: min(100%, calc(44vh * var(--ar, 1.3))); }
+.status:empty { display: none; }
+@media (min-width: 900px) {
+  .stage-wrap { top: calc(env(safe-area-inset-top, 0px) + 12px); border-bottom: none; padding-block: 0; }
+  .stage-wrap .stage { width: min(100%, calc(78vh * var(--ar, 1.3))); }
+}
+.stage.layering { cursor: crosshair; touch-action: none; }
+.sideview { display: flex; flex-direction: column; gap: 6px; }
+.sideview canvas { width: 100%; height: 230px; display: block; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); touch-action: none; cursor: pointer; }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn-row .btn { flex: 1; justify-content: center; min-width: 0; padding: 8px 10px; }
+.count { font-size: 0.88rem; font-weight: 600; font-variant-numeric: tabular-nums; margin: 0; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<style>
+.legend { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 0.85rem; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid rgba(0,0,0,0.2); }
+.reading-box { display: flex; flex-direction: column; gap: 8px; }
+.stage { cursor: crosshair; }
+.status.busy::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1s ease-in-out infinite; vertical-align: 0; }
+@keyframes pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .status.busy::before { animation: none; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div>
+    <h1>Shadow Study</h1>
+    <p>Upload a coloring page, then move the light to see where the shadows fall.</p>
+  </div>
+  <label class="btn primary" for="file">Upload or take photo
+    <input id="file" type="file" accept="image/*" hidden>
+  </label>
+</header>
+
+<main class="layout">
+  <section class="stage-wrap">
+    <div class="stage" id="stage">
+      <canvas id="gl"></canvas>
+    </div>
+    <p class="status" id="status" aria-live="polite"></p>
+  </section>
+
+  <aside class="panel">
+    <div class="group">
+      <h2>Light</h2>
+      <p class="note">Drag the glowing circle around the picture, or tap where you want the light.</p>
+      <div class="field">
+        <label for="depth">Depth: toward you or into the scene</label><output id="depthOut"></output>
+        <input id="depth" type="range" min="0" max="1" step="0.005">
+      </div>
+      <div class="field">
+        <label for="size">Size: sharp or soft shadows</label><output id="sizeOut"></output>
+        <input id="size" type="range" min="0" max="1" step="0.01">
+      </div>
+      <div class="field">
+        <label for="bright">Brightness</label><output id="brightOut"></output>
+        <input id="bright" type="range" min="0.2" max="3" step="0.01">
+      </div>
+    </div>
+
+    <div class="group reading-box">
+      <h2>How the picture was read</h2>
+      <label class="check"><input id="showReading" type="checkbox"> Show it on the picture</label>
+      <div class="legend" id="legend"></div>
+      <p class="note" id="readingNote"></p>
+      <div class="btn-row">
+        <button class="btn" id="reread" type="button" hidden>Read it again</button>
+        <button class="btn" id="example" type="button">Example picture</button>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<script>
+(() => {
+"use strict";
+const MAXDIM = 900, MARGIN = 0.12, MAXO = 16, ZMAX = 64, HC = 1;
+const SPAN = 1 + 2 * MARGIN;
+
+const S = {
+  // One light. u, v: where it appears on the picture (0-1, a little past the edges is fine);
+  // t: depth slider (0 = right by you, 1 = far into the scene); s: size slider; i: brightness.
+  // X, Y, Z (room units) are worked out from those.
+  lights: [{ u: 0.22, v: 0.1, t: 0.22, s: 0.3, i: 1.0, c: "#fff3dc", X: 0, Y: 0, Z: 1, r: 0.05 }],
+  ambient: 0.2, reach: 2.2,
+  horizon: -0.35, lens: 1.1,
+  crease: { ax: 0, ay: 0.55, bx: 1, by: 0.55 },
+  depth: 0.7, round: 0.5,
+  mode: 1, steps: 0, compare: false,
+  sens: 22, gap: 1, smooth: 3, flatBg: true,
+  tap: "lights", outdoors: false,
+  picks: [], nudge: {},
+};
+
+const $ = (id) => document.getElementById(id);
+const stage = $("stage"), canvas = $("gl"), statusEl = $("status");
+let W = 0, H = 0;
+let srcCanvas = document.createElement("canvas");
+let gl, prog, uni = {}, texImg, texField, texObj, texProp, dirty = true, texDirty = false, objDirty = false, fast = false;
+let label = null, regionCount = 0, lineMask = null, regionRep = new Int32Array(0);
+let objOf = new Uint8Array(0), opOf = new Uint8Array(0), selected = new Uint8Array(0);
+let objInfo = [];
+let fieldBuf = null, objBuf = null, propBuf = null;
+let objNames = [];   // object id -> name Claude gave it
+let readingState = "none";  // none | reading | done | failed | example
+/* ---------- Room geometry (same math as the shader) ---------- */
+function cam() { return { f: S.lens * Math.max(W, H), yh: S.horizon * H, cx: W / 2 }; }
+function rayDir(px, py) { const c = cam(); return [(px - c.cx) / c.f, -(py - c.yh) / c.f, 1]; }
+function project(P) { const c = cam(); return [c.cx + c.f * P[0] / P[2], c.yh - c.f * P[1] / P[2]]; }
+function tableT(d) { return d[1] < -1e-6 ? -HC / d[1] : Infinity; }
+// Wall: the vertical plane standing on the crease line. n points into the room (toward you); dot(n, X) = D on the wall.
+function wallPlane() {
+  const c = cam(), cr = S.crease;
+  const minY = c.yh + 0.02 * H;
+  const A = [cr.ax * W, Math.max(cr.ay * H, minY)], B = [cr.bx * W, Math.max(cr.by * H, minY)];
+  const back = (p) => { const d = rayDir(p[0], p[1]); const t = tableT(d); return [d[0] * t, d[1] * t, d[2] * t]; };
+  const CA = back(A), CB = back(B);
+  const v = [CB[0] - CA[0], 0, CB[2] - CA[2]];
+  let n = [-v[2], 0, v[0]];
+  const len = Math.hypot(n[0], n[2]) || 1; n = [n[0] / len, 0, n[2] / len];
+  let D = n[0] * CA[0] + n[2] * CA[2];
+  if (D > 0) { n = [-n[0], 0, -n[2]]; D = -D; }
+  return { n, D };
+}
+function wallT(d, wp) { const den = wp.n[0] * d[0] + wp.n[2] * d[2]; return den < -1e-6 ? wp.D / den : Infinity; }
+function surfaceT(px, py, wp) { const d = rayDir(px, py); return S.outdoors ? tableT(d) : Math.min(tableT(d), wallT(d, wp)); }
+// Depth of the wall straight ahead, along the desk.
+function wallZCenter() { const wp = wallPlane(); return Math.abs(wp.n[2]) > 1e-6 ? wp.D / wp.n[2] : 3; }
+// A typical depth for the scene: the wall indoors, the middle of the visible ground outdoors.
+function sceneDepth() {
+  if (!S.outdoors) return wallZCenter();
+  const c = cam(), py = (Math.max(c.yh, 0) + H) / 2;
+  return Math.min(ZMAX / 2, c.f * HC / Math.max(1, py - c.yh));
+}
+// Point on the ground in the middle of the picture; sunlight direction is measured from here.
+function sceneCenter() { const Z = S.outdoors ? sceneDepth() : Math.min(sceneDepth(), cam().f * HC / Math.max(1, H * 0.75 - cam().yh)); return [0, -HC, Z]; }
+function pointAtPixel(px, py, Z) { const d = rayDir(px, py); return [d[0] * Z, d[1] * Z, Z]; }
+
+/* ---------- WebGL ---------- */
+const VS = `attribute vec2 a; void main(){ gl_Position = vec4(a,0.0,1.0); }`;
+const FS = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+#define BIG 10000.0
+uniform sampler2D uImg, uField, uObj, uProp;
+uniform vec2 uSize;
+uniform float uF, uYh, uCx, uHc, uWD, uZmax;
+uniform vec3 uWN;
+uniform float uObjZ[${MAXO}];
+uniform float uObjT[${MAXO}];
+uniform int uNObj;
+uniform vec4 uL[4];
+uniform vec3 uLC[4];
+uniform float uSz[4];
+uniform int uN;
+uniform float uAmbient, uReach, uSteps, uMode, uCompare, uTint, uSamples, uOut;
+uniform float uSun[4];
+uniform vec3 uCenter;
+
+vec3 rayD(vec2 px){ return vec3((px.x - uCx) / uF, -(px.y - uYh) / uF, 1.0); }
+vec2 proj(vec3 X){ return vec2(uCx + uF * X.x / X.z, uYh - uF * X.y / X.z); }
+bool inside(vec2 px){ return px.x >= 0.0 && px.y >= 0.0 && px.x < uSize.x && px.y < uSize.y; }
+vec2 uvOf(vec2 px){ return (floor(clamp(px, vec2(0.0), uSize - 1.0)) + 0.5) / uSize; }
+float objId(vec2 px){ return floor(texture2D(uObj, uvOf(px)).b * 255.0 + 0.5); }
+float opAt(vec2 px){ return texture2D(uProp, uvOf(px)).r; }
+
+// Nearest of the desk/ground and the wall along a view ray. cls: 1 = wall, 2 = desk/ground, 3 = sky.
+float planeT(vec3 d, out float cls){
+  float tt = d.y < -1e-6 ? -uHc / d.y : BIG;
+  float den = dot(uWN, d);
+  float tw = (uOut < 0.5 && den < -1e-6) ? uWD / den : BIG;
+  if (tw >= BIG && tt >= BIG) { cls = 3.0; return BIG; }
+  if (tw < tt) { cls = 1.0; return tw; }
+  cls = 2.0; return tt;
+}
+// Depth of object "id" at a point whose puff profile is prof (0 at the outline, 1 at the thickest part).
+float objDepth(float id, float prof){
+  float z = 1.0;
+  for (int k = 0; k < ${MAXO}; k++) {
+    if (abs(float(k + 1) - id) < 0.5) { z = uObjZ[k] - uObjT[k] * prof; break; }
+  }
+  return z;
+}
+// 3D point seen at a pixel. cls: 1 wall, 2 desk/ground, 3 sky, 10+id object.
+vec3 surfP(vec2 px, out float cls){
+  vec4 o = texture2D(uObj, uvOf(px));
+  float id = floor(o.b * 255.0 + 0.5);
+  vec3 d = rayD(px);
+  if (id > 0.5) {
+    cls = 10.0 + id;
+    return d * objDepth(id, (o.r * 65280.0 + o.g * 255.0) / 65535.0);
+  }
+  return d * min(planeT(d, cls), BIG);
+}
+
+// How much light gets from P to Lp: the desk, the wall and each standing object can block it,
+// each letting through (1 - opacity) where it's crossed.
+float vis(vec3 P, vec3 Lp){
+  float tr = 1.0;
+  float a0 = P.y + uHc, a1 = Lp.y + uHc;
+  if (a0 * a1 < 0.0) {
+    vec3 X = mix(P, Lp, a0 / (a0 - a1));
+    vec2 px = proj(X);
+    tr *= (X.z > 0.0 && inside(px) && objId(px) < 0.5) ? 1.0 - opAt(px) : 0.0;
+  }
+  float b0 = dot(uWN, P) - uWD, b1 = dot(uWN, Lp) - uWD;
+  if (uOut < 0.5 && b0 * b1 < 0.0) {
+    vec3 X = mix(P, Lp, b0 / (b0 - b1));
+    vec2 px = proj(X);
+    tr *= (X.z > 0.0 && inside(px) && objId(px) < 0.5) ? 1.0 - opAt(px) : 0.0;
+  }
+  for (int k = 0; k < ${MAXO}; k++) {
+    if (k >= uNObj) break;
+    float z = uObjZ[k];
+    if (z <= 0.0) continue;
+    if ((P.z - z) * (Lp.z - z) < 0.0) {
+      vec3 X = mix(P, Lp, (z - P.z) / (Lp.z - P.z));
+      vec2 px = proj(X);
+      if (inside(px) && abs(objId(px) - float(k + 1)) < 0.5) tr *= 1.0 - opAt(px);
+    }
+    if (tr < 0.002) break;
+  }
+  return tr;
+}
+
+float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+
+void main(){
+  vec2 p = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);
+  vec2 uv = p / uSize;
+  vec4 img = texture2D(uImg, uv);
+  vec4 fld = texture2D(uField, uv);
+  float line = fld.a;
+  vec3 base;
+  if (uMode < 0.5) base = img.rgb;
+  else if (uMode < 1.5) base = mix(vec3(1.0), vec3(0.08), line);
+  else base = mix(vec3(1.0), vec3(0.55), line);
+
+  float c0;
+  vec3 P = surfP(p, c0);
+  float op0 = opAt(p);
+
+  if (uTint > 0.5) {
+    vec3 tint = c0 < 1.5 ? vec3(0.56, 0.71, 0.91) : c0 < 2.5 ? vec3(0.91, 0.76, 0.48) : c0 < 3.5 ? vec3(0.75, 0.9, 0.98)
+      : 0.55 + 0.45 * cos(6.2832 * ((c0 - 10.0) * 0.23 + vec3(0.0, 0.33, 0.67)));
+    base *= mix(vec3(1.0), tint, 0.5);
+    if (op0 < 0.995) {
+      float chk = mod(floor(p.x / 8.0) + floor(p.y / 8.0), 2.0);
+      base = mix(base, base * (0.72 + 0.28 * chk), 1.0 - op0);
+    }
+    if (fld.r > 0.5) {
+      float stripe = step(0.5, fract((p.x + p.y) / 14.0));
+      base = mix(base, vec3(0.95, 0.66, 0.1), 0.35 + 0.3 * stripe);
+    }
+  }
+  if (uCompare > 0.5) { gl_FragColor = vec4(uMode < 0.5 ? img.rgb : base, 1.0); return; }
+  // Sky isn't lit by anything in the scene; show it as drawn.
+  if (c0 > 2.5 && c0 < 3.5) { gl_FragColor = vec4(base, 1.0); return; }
+
+  // Surface normal from the 3D points of the neighbouring pixels (only those on the same surface).
+  float cx1, cx0, cy1, cy0;
+  vec3 Px1 = surfP(p + vec2(1.0, 0.0), cx1), Px0 = surfP(p - vec2(1.0, 0.0), cx0);
+  vec3 Py1 = surfP(p + vec2(0.0, 1.0), cy1), Py0 = surfP(p - vec2(0.0, 1.0), cy0);
+  if (abs(cx1 - c0) > 0.5) Px1 = P;
+  if (abs(cx0 - c0) > 0.5) Px0 = P;
+  if (abs(cy1 - c0) > 0.5) Py1 = P;
+  if (abs(cy0 - c0) > 0.5) Py0 = P;
+  vec3 N = cross(Px1 - Px0, Py1 - Py0);
+  if (length(N) < 1e-9) N = c0 < 1.5 ? uWN : vec3(0.0, 1.0, 0.0);
+  N = normalize(N);
+  if (dot(N, P) > 0.0) N = -N;  // face the viewer
+
+  float clear = 1.0 - op0;
+  vec3 Ps = P + N * (0.002 * P.z);
+  float rot = hash(p) * 6.2832;
+  vec3 acc = vec3(uAmbient);
+  for (int i = 0; i < 4; i++) {
+    if (i >= uN) break;
+    vec3 Lp = uL[i].xyz;
+    float rad = uSz[i];
+    bool sun = uSun[i] > 0.5;
+    if (sun) {
+      // Sunlight: only its direction (from the middle of the scene) matters, so shadows run parallel.
+      vec3 toSun = Lp - uCenter;
+      float far = 400.0 / max(length(toSun), 1e-3);
+      Lp = P + toSun * far;
+      rad *= far;
+    }
+    vec3 D = Lp - P;
+    float dist = length(D);
+    vec3 Ld = D / dist;
+    float cosN = dot(N, Ld);
+    float w = min(rad / dist, 0.5);
+    float diff = clamp((cosN + w) / (1.0 + w), 0.0, 1.0);
+    float trans = clear * max(-cosN, 0.0);
+    if (diff + trans <= 0.0) continue;
+    // Soft shadows: average a few points spread over the light's disc.
+    vec3 u = normalize(abs(Ld.y) < 0.95 ? cross(Ld, vec3(0.0, 1.0, 0.0)) : cross(Ld, vec3(1.0, 0.0, 0.0)));
+    vec3 v = cross(Ld, u);
+    float vsum = 0.0, cnt = 0.0;
+    for (int s = 0; s < 6; s++) {
+      if (float(s) >= uSamples) break;
+      float r = uSamples < 1.5 ? 0.0 : rad * sqrt((float(s) + 0.5) / uSamples);
+      float a = float(s) * 2.39996 + rot;
+      vsum += vis(Ps, Lp + (u * cos(a) + v * sin(a)) * r);
+      cnt += 1.0;
+    }
+    float fall = sun ? 0.5 : 1.0 / (1.0 + (dist / uReach) * (dist / uReach));
+    acc += uLC[i] * uL[i].w * (diff + trans) * (vsum / cnt) * fall * 2.0;
+  }
+
+  if (uSteps > 1.5) {
+    float lum = dot(acc, vec3(0.299, 0.587, 0.114));
+    float q = floor(clamp(lum, 0.0, 0.999) * uSteps) / (uSteps - 1.0);
+    acc = lum > 0.001 ? acc * (q / lum) : vec3(0.0);
+  }
+  gl_FragColor = vec4(clamp(base * acc, 0.0, 1.0), 1.0);
+}`;
+
+function initGL() {
+  gl = canvas.getContext("webgl", { antialias: false, premultipliedAlpha: false });
+  if (!gl) return false;
+  const sh = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const a = gl.getAttribLocation(prog, "a");
+  gl.enableVertexAttribArray(a);
+  gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+  ["uImg","uField","uObj","uProp","uSize","uF","uYh","uCx","uHc","uWD","uZmax","uWN","uObjZ","uObjT","uNObj","uL","uLC","uSz","uN",
+   "uAmbient","uReach","uSteps","uMode","uCompare","uTint","uSamples","uOut","uSun","uCenter"].forEach((n) => uni[n] = gl.getUniformLocation(prog, n));
+  const mk = (filter) => {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  };
+  texImg = mk(gl.LINEAR); texField = mk(gl.NEAREST); texObj = mk(gl.NEAREST); texProp = mk(gl.NEAREST);
+  gl.uniform1i(uni.uImg, 0); gl.uniform1i(uni.uField, 1); gl.uniform1i(uni.uObj, 2); gl.uniform1i(uni.uProp, 3);
+  return true;
+}
+
+function render() {
+  if (!gl || !W || !fieldBuf) return;
+  const c = cam(), wp = wallPlane();
+  gl.viewport(0, 0, W, H);
+  gl.uniform2f(uni.uSize, W, H);
+  gl.uniform1f(uni.uF, c.f); gl.uniform1f(uni.uYh, c.yh); gl.uniform1f(uni.uCx, c.cx);
+  gl.uniform1f(uni.uHc, HC); gl.uniform1f(uni.uZmax, ZMAX);
+  gl.uniform3f(uni.uWN, wp.n[0], wp.n[1], wp.n[2]); gl.uniform1f(uni.uWD, wp.D);
+  const oz = new Float32Array(MAXO).fill(-1), ot = new Float32Array(MAXO);
+  let nObj = 0;
+  objInfo.forEach((o, k) => { if (o) { oz[k - 1] = o.Z; ot[k - 1] = o.T; nObj = Math.max(nObj, k); } });
+  gl.uniform1fv(uni.uObjZ, oz); gl.uniform1fv(uni.uObjT, ot); gl.uniform1i(uni.uNObj, nObj);
+  const L = new Float32Array(16), C = new Float32Array(12), Z = new Float32Array(4);
+  S.lights.forEach((l, k) => { L.set([l.X, l.Y, l.Z, l.i], k * 4); C.set(hexRGB(l.c), k * 3); Z[k] = l.r; });
+  gl.uniform4fv(uni.uL, L); gl.uniform3fv(uni.uLC, C); gl.uniform1fv(uni.uSz, Z);
+  gl.uniform1i(uni.uN, S.lights.length);
+  gl.uniform1fv(uni.uSun, new Float32Array([0, 1, 2, 3].map((k) => S.lights[k] && S.lights[k].sun ? 1 : 0)));
+  const ctr = sceneCenter(); gl.uniform3f(uni.uCenter, ctr[0], ctr[1], ctr[2]);
+  gl.uniform1f(uni.uOut, S.outdoors ? 1 : 0);
+  gl.uniform1f(uni.uAmbient, S.ambient); gl.uniform1f(uni.uReach, S.reach);
+  gl.uniform1f(uni.uSteps, S.steps); gl.uniform1f(uni.uMode, S.mode);
+  gl.uniform1f(uni.uCompare, S.compare ? 1 : 0);
+  gl.uniform1f(uni.uTint, S.tap === "lights" ? 0 : 1);
+  gl.uniform1f(uni.uSamples, fast ? 1 : 6);
+  [texImg, texField, texObj, texProp].forEach((t, k) => { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, t); });
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function hexRGB(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
+
+/* ---------- Line detection -> shapes ---------- */
+const INF = 1e20;
+function edt1d(f, n, d, v, z) {
+  let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+  for (let q = 1; q < n; q++) {
+    let s;
+    while (true) {
+      s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+      if (s <= z[k]) { k--; if (k < 0) { k = 0; break; } } else break;
+    }
+    k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+  }
+  k = 0;
+  for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; const dq = q - v[k]; d[q] = dq * dq + f[v[k]]; }
+}
+function edt(grid, w, h) {
+  const n = Math.max(w, h);
+  const f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) f[y] = grid[y * w + x];
+    edt1d(f, h, d, v, z);
+    for (let y = 0; y < h; y++) grid[y * w + x] = d[y];
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) f[x] = grid[y * w + x];
+    edt1d(f, w, d, v, z);
+    for (let x = 0; x < w; x++) grid[y * w + x] = Math.sqrt(d[x]);
+  }
+}
+function boxBlur(a, w, h, r) {
+  if (r < 1) return;
+  const tmp = new Float32Array(a.length), win = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    const o = y * w; let s = 0;
+    for (let x = -r; x <= r; x++) s += a[o + Math.min(w - 1, Math.max(0, x))];
+    for (let x = 0; x < w; x++) { tmp[o + x] = s / win; s += a[o + Math.min(w - 1, x + r + 1)] - a[o + Math.max(0, x - r)]; }
+  }
+  for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let y = -r; y <= r; y++) s += tmp[Math.min(h - 1, Math.max(0, y)) * w + x];
+    for (let y = 0; y < h; y++) { a[y * w + x] = s / win; s += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x]; }
+  }
+}
+
+function processImage() {
+  const N = W * H;
+  const px = srcCanvas.getContext("2d").getImageData(0, 0, W, H).data;
+  const gray = new Float32Array(N);
+  for (let i = 0; i < N; i++) gray[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+  const W1 = W + 1, I = new Float64Array(W1 * (H + 1));
+  for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += gray[y * W + x]; I[(y + 1) * W1 + x + 1] = I[y * W1 + x + 1] + row; } }
+  const r = Math.max(8, Math.round(Math.max(W, H) / 35));
+  const line = new Uint8Array(N);
+  for (let y = 0; y < H; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+    for (let x = 0; x < W; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(W, x + r + 1);
+      const mean = (I[y1 * W1 + x1] - I[y0 * W1 + x1] - I[y1 * W1 + x0] + I[y0 * W1 + x0]) / ((x1 - x0) * (y1 - y0));
+      const g = gray[y * W + x];
+      line[y * W + x] = (g < mean - S.sens || g < 45) ? 1 : 0;
+    }
+  }
+  lineMask = new Uint8Array(N);
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x; if (!line[i]) continue;
+    let c = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) c += line[i + dy * W + dx];
+    lineMask[i] = c >= 3 ? 1 : 0;
+  }
+  const dist = new Float64Array(N);
+  for (let i = 0; i < N; i++) dist[i] = lineMask[i] ? 0 : INF;
+  edt(dist, W, H);
+  const g = S.gap, wall = new Uint8Array(N);
+  for (let i = 0; i < N; i++) wall[i] = dist[i] <= g ? 1 : 0;
+  // Open area touching the picture's edge (outside a drawn frame) can't be selected.
+  const bg = new Uint8Array(N);
+  { const q = new Int32Array(N); let qh = 0, qt = 0;
+    const push = (i) => { if (!wall[i] && !bg[i]) { bg[i] = 1; q[qt++] = i; } };
+    for (let x = 0; x < W; x++) { push(x); push((H - 1) * W + x); }
+    for (let y = 0; y < H; y++) { push(y * W); push(y * W + W - 1); }
+    while (qh < qt) { const i = q[qh++], x = i % W; if (x > 0) push(i - 1); if (x < W - 1) push(i + 1); if (i >= W) push(i - W); if (i < N - W) push(i + W); }
+    // If nothing is framed (the open area is most of the page), let it be a normal shape.
+    let n = 0; for (let i = 0; i < N; i++) n += bg[i];
+    if (n > 0.5 * N) bg.fill(0);
+  }
+  const d = new Float32Array(N);
+  for (let i = 0; i < N; i++) d[i] = (wall[i] || bg[i]) ? 0 : dist[i] - g;
+  boxBlur(d, W, H, S.smooth);
+
+  label = new Int32Array(N).fill(-1); regionCount = 0;
+  const q = new Int32Array(N), reps = [];
+  for (let s = 0; s < N; s++) {
+    if (wall[s] || bg[s] || label[s] >= 0) continue;
+    let qh = 0, qt = 0; q[qt++] = s; label[s] = regionCount; let best = s;
+    while (qh < qt) {
+      const i = q[qh++], x = i % W;
+      if (d[i] > d[best]) best = i;
+      if (x > 0 && !wall[i - 1] && !bg[i - 1] && label[i - 1] < 0) { label[i - 1] = regionCount; q[qt++] = i - 1; }
+      if (x < W - 1 && !wall[i + 1] && !bg[i + 1] && label[i + 1] < 0) { label[i + 1] = regionCount; q[qt++] = i + 1; }
+      if (i >= W && !wall[i - W] && !bg[i - W] && label[i - W] < 0) { label[i - W] = regionCount; q[qt++] = i - W; }
+      if (i < N - W && !wall[i + W] && !bg[i + W] && label[i + W] < 0) { label[i + W] = regionCount; q[qt++] = i + W; }
+    }
+    reps.push(best); regionCount++;
+  }
+  regionRep = Int32Array.from(reps);
+  // Line pixels join the nearest shape, so an object's outline stands up with it.
+  { let qh = 0, qt = 0;
+    for (let i = 0; i < N; i++) if (label[i] >= 0) q[qt++] = i;
+    while (qh < qt) {
+      const i = q[qh++], x = i % W, L = label[i];
+      if (x > 0 && wall[i - 1] && label[i - 1] < 0) { label[i - 1] = L; q[qt++] = i - 1; }
+      if (x < W - 1 && wall[i + 1] && label[i + 1] < 0) { label[i + 1] = L; q[qt++] = i + 1; }
+      if (i >= W && wall[i - W] && label[i - W] < 0) { label[i - W] = L; q[qt++] = i - W; }
+      if (i < N - W && wall[i + W] && label[i + W] < 0) { label[i + W] = L; q[qt++] = i + W; }
+    }
+  }
+  // Rebuild objects and see-through settings from the saved picks.
+  objOf = new Uint8Array(regionCount); opOf = new Uint8Array(regionCount).fill(255); selected = new Uint8Array(regionCount);
+  for (const p of S.picks) { const r = regionAt(p.u, p.v); if (r >= 0) { objOf[r] = p.obj || 0; opOf[r] = p.op == null ? 255 : p.op; } }
+  fieldBuf = new Uint8Array(N * 4); objBuf = new Uint8Array(N * 4); propBuf = new Uint8Array(N);
+  maskVersion++; objDirty = true; texDirty = true;
+}
+
+function regionAt(u, v) {
+  if (!label) return -1;
+  const cx = Math.round(u * (W - 1)), cy = Math.round(v * (H - 1));
+  for (let r = 0; r <= 10; r++) {
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      const x = cx + dx, y = cy + dy;
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const i = y * W + x;
+      if (label[i] >= 0 && !lineMask[i]) return label[i];
+    }
+  }
+  return -1;
+}
+
+/* ---------- Standing objects ---------- */
+let maskVersion = 0, edtVersion = -1;
+// Shape outlines for each object (only redone when objects change, not when sliders move).
+function objectMasks() {
+  const N = W * H, boxes = [];
+  for (let i = 0; i < N; i++) {
+    const r = label[i]; if (r < 0) continue;
+    const k = objOf[r]; if (!k) continue;
+    const x = i % W, y = (i - x) / W;
+    const b = boxes[k] || (boxes[k] = { x0: x, y0: y, x1: x, y1: y });
+    if (x < b.x0) b.x0 = x; if (x > b.x1) b.x1 = x; if (y < b.y0) b.y0 = y; if (y > b.y1) b.y1 = y;
+  }
+  objInfo = [];
+  boxes.forEach((b, k) => {
+    if (!b) return;
+    const w = b.x1 - b.x0 + 3, h = b.y1 - b.y0 + 3, x0 = b.x0 - 1, y0 = b.y0 - 1;
+    const dist = new Float64Array(w * h);
+    let sx = 0, sn = 0;
+    for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) {
+      const x = x0 + xx, y = y0 + yy;
+      let inObj = false;
+      if (x >= 0 && y >= 0 && x < W && y < H) { const r = label[y * W + x]; inObj = r >= 0 && objOf[r] === k; }
+      dist[yy * w + xx] = inObj ? INF : 0;
+      if (inObj && y >= b.y1 - 2) { sx += x; sn++; }
+    }
+    edt(dist, w, h);
+    // Soften the ridge a distance field has down its middle, so objects look rounded, not faceted.
+    const inside = new Uint8Array(w * h);
+    for (let i = 0; i < dist.length; i++) inside[i] = dist[i] > 0 ? 1 : 0;
+    let dm0 = 1; for (let i = 0; i < dist.length; i++) if (dist[i] > dm0) dm0 = dist[i];
+    const soft = Float32Array.from(dist), br = Math.max(1, Math.round(dm0 * 0.25));
+    for (let pass = 0; pass < 3; pass++) { boxBlur(soft, w, h, br); for (let i = 0; i < soft.length; i++) if (!inside[i]) soft[i] = 0; }
+    for (let i = 0; i < dist.length; i++) dist[i] = inside[i] ? Math.max(0.5, Math.min(dist[i], soft[i]) * 0.5 + soft[i] * 0.5) : 0;
+    let dmax = 1; for (let i = 0; i < dist.length; i++) if (dist[i] > dmax) dmax = dist[i];
+    objInfo[k] = { x0, y0, w, h, dist, dmax, bottom: b.y1, top: b.y0, contactX: sn ? sx / sn : (b.x0 + b.x1) / 2, width: b.x1 - b.x0 + 1 };
+  });
+  edtVersion = maskVersion;
+}
+// Depth and thickness of each object, and its 3D surface written into the object texture.
+function computeObjects() {
+  if (!label) return;
+  if (edtVersion !== maskVersion) objectMasks();
+  const c = cam(), wp = wallPlane();
+  objBuf.fill(0);
+  objInfo.forEach((o, k) => {
+    if (!o) return;
+    // Where it touches the desk (or the wall, for things hanging on it) sets how far away it is.
+    let Z = surfaceT(o.contactX, o.bottom + 1, wp);
+    if (!isFinite(Z)) Z = sceneDepth() * 2;
+    Z *= Math.pow(2, S.nudge[k] || 0);
+    const T = 0.5 * S.depth * o.width * Z / c.f;   // half-thickness, in room units
+    o.Z = Z; o.T = T;
+    for (let yy = 0; yy < o.h; yy++) for (let xx = 0; xx < o.w; xx++) {
+      const dd = o.dist[yy * o.w + xx]; if (dd <= 0) continue;
+      const x = o.x0 + xx, y = o.y0 + yy; if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      // Rounded profile: steep at the outline, flat on top (a circle when roundness is 0.5).
+      const s = Math.min(1, dd / o.dmax), prof = Math.pow(1 - (1 - s) * (1 - s), S.round);
+      const e = Math.round(prof * 65535), i = (y * W + x) * 4;
+      objBuf[i] = e >> 8; objBuf[i + 1] = e & 255; objBuf[i + 2] = k;
+    }
+  });
+}
+
+/* ---------- Example room ---------- */
+function exampleRoom() {
+  const c = document.createElement("canvas"); c.width = 900; c.height = 680;
+  const x = c.getContext("2d");
+  x.fillStyle = "#fff"; x.fillRect(0, 0, 900, 680);
+  x.strokeStyle = "#111"; x.lineWidth = 5; x.lineJoin = "round"; x.lineCap = "round";
+  const stroke = (fn) => { x.beginPath(); fn(); x.stroke(); };
+  const shape = (fn) => { x.beginPath(); fn(); x.fillStyle = "#fff"; x.fill(); x.stroke(); };
+  // Where the wall meets the desk
+  stroke(() => { x.moveTo(0, 330); x.lineTo(900, 352); });
+  // Window with four panes
+  shape(() => x.rect(520, 50, 290, 240));
+  shape(() => x.rect(542, 72, 246, 196));
+  stroke(() => { x.moveTo(665, 72); x.lineTo(665, 268); x.moveTo(542, 170); x.lineTo(788, 170); });
+  // Picture on the wall
+  shape(() => x.rect(100, 80, 200, 150));
+  shape(() => x.rect(120, 100, 160, 110));
+  shape(() => x.arc(200, 155, 30, 0, Math.PI * 2));
+  // Book lying flat
+  shape(() => { x.moveTo(360, 560); x.lineTo(600, 548); x.lineTo(640, 640); x.lineTo(380, 655); x.closePath(); });
+  // Bottle
+  shape(() => { x.moveTo(170, 540); x.lineTo(170, 440); x.quadraticCurveTo(170, 400, 190, 390); x.lineTo(190, 350); x.lineTo(220, 350); x.lineTo(220, 390); x.quadraticCurveTo(240, 400, 240, 440); x.lineTo(240, 540); x.closePath(); });
+  // Ball
+  shape(() => x.arc(330, 450, 62, 0, Math.PI * 2));
+  // Mug with handle
+  shape(() => x.ellipse(750, 470, 40, 48, 0, 0, Math.PI * 2));
+  shape(() => { x.moveTo(620, 420); x.lineTo(620, 530); x.quadraticCurveTo(675, 560, 730, 530); x.lineTo(730, 420); x.closePath(); });
+  shape(() => x.ellipse(675, 420, 55, 16, 0, 0, Math.PI * 2));
+  return c;
+}
+
+function writeTextures() {
+  texDirty = false;
+  if (!fieldBuf) return;
+  const N = W * H;
+  for (let i = 0; i < N; i++) {
+    const r = label[i];
+    fieldBuf[i * 4] = 0;
+    fieldBuf[i * 4 + 3] = lineMask[i] ? 255 : 0;
+    propBuf[i] = r >= 0 ? opOf[r] : 255;
+  }
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texField);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, fieldBuf);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, texObj);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, objBuf);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, texProp);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, W, H, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, propBuf);
+  redraw();
+}
+
+const redraw = () => { dirty = true; };
+function loop() {
+  if (objDirty) { objDirty = false; computeObjects(); texDirty = true; updateLight(); }
+  if (texDirty) writeTextures();
+  if (dirty) { dirty = false; updateLight(); render(); placeHandle(); syncOutputs(); }
+  requestAnimationFrame(loop);
+}
+
+/* ---------- The light ---------- */
+// Depth slider -> distance. The slider is split so each part of the scene gets room:
+// 0-0.35 in front of everything, 0.35-0.85 among the objects back to the wall, 0.85-1 behind the wall (or far away outdoors).
+function depthKnots(X) {
+  const D = sceneDepth();
+  let zmin = Infinity, zmax = 0;
+  objInfo.forEach((o) => { if (o) { zmin = Math.min(zmin, o.Z - o.T); zmax = Math.max(zmax, o.Z + o.T); } });
+  const back = S.outdoors ? Math.max(zmax + 0.4 * D, 1.2 * D) : Math.min(wallZAt(X), 4 * D) * 0.985;
+  const front = isFinite(zmin) ? Math.max(0.2 * D, Math.min(zmin - 0.03 * D, back * 0.8)) : 0.6 * D;
+  return [[0, 0.12 * D], [0.35, front], [0.85, back], [1, S.outdoors ? 2.6 * D : back + 0.6 * D]];
+}
+function depthAt(t, X) {
+  const k = depthKnots(X);
+  for (let i = 1; i < k.length; i++) if (t <= k[i][0]) { const [t0, z0] = k[i - 1], [t1, z1] = k[i]; return z0 + (z1 - z0) * (t - t0) / (t1 - t0); }
+  return k[k.length - 1][1];
+}
+// The light sits on the line of sight through where it appears on the picture; depth slides it along that line.
+function updateLight() {
+  if (!W) return;
+  const l = S.lights[0];
+  const d = rayDir(l.u * W, l.v * H);
+  let Z = depthAt(l.t, d[0] * sceneDepth());
+  if (d[1] * Z < -HC + 0.03 && d[1] < 0) Z = (-HC + 0.03) / d[1];   // don't go under the desk or ground
+  l.X = d[0] * Z; l.Y = d[1] * Z; l.Z = Z;
+  l.r = Math.max(0.002, l.s * l.s * 0.35 * sceneDepth());
+  S.reach = 1.6 * sceneDepth();
+}
+function wallZAt(X) { const wp = wallPlane(); return Math.abs(wp.n[2]) > 1e-6 ? (wp.D - wp.n[0] * X) / wp.n[2] : Infinity; }
+// Says where the light is in words, using the names of the things in the picture.
+function depthWords() {
+  const l = S.lights[0];
+  if (!S.outdoors && l.Z > wallZAt(l.X) + 0.01) return "behind the back wall";
+  const things = [];
+  objInfo.forEach((o, k) => { if (o && objNames[k]) things.push({ name: objNames[k], Z: o.Z }); });
+  if (!things.length) return l.t < 0.33 ? "close to you" : l.t < 0.66 ? "in the middle" : "at the back";
+  const nearer = things.filter((t) => t.Z < l.Z).sort((a, b) => b.Z - a.Z);   // between you and the light
+  const farther = things.filter((t) => t.Z >= l.Z).sort((a, b) => a.Z - b.Z);
+  if (!nearer.length) return "in front of everything";
+  if (!farther.length) return "behind everything";
+  return `behind the ${nearer[0].name}, in front of the ${farther[0].name}`;
+}
+function sizeWords(s) { return s < 0.08 ? "pinpoint" : s < 0.3 ? "small" : s < 0.6 ? "medium" : "large"; }
+function syncOutputs() {
+  const l = S.lights[0];
+  $("depthOut").textContent = depthWords();
+  $("sizeOut").textContent = sizeWords(l.s);
+  $("brightOut").textContent = Math.round(l.i * 100) + "%";
+}
+
+const handle = document.createElement("div"), glow = document.createElement("div");
+handle.className = "handle"; handle.setAttribute("aria-label", "Light"); handle.textContent = "";
+glow.className = "glow";
+stage.append(glow, handle);
+const toStage = (px, py) => [((px / W + MARGIN) / SPAN * 100), ((py / H + MARGIN) / SPAN * 100)];
+function placeHandle() {
+  if (!W) return;
+  const l = S.lights[0], [lx, ly] = toStage(l.u * W, l.v * H);
+  handle.style.left = glow.style.left = lx + "%";
+  handle.style.top = glow.style.top = ly + "%";
+  handle.style.background = l.c;
+  handle.classList.toggle("behind", !S.outdoors && l.Z > wallZAt(l.X) + 0.01);
+  const rp = Math.min(0.12 * Math.max(W, H), Math.max(10, l.r * cam().f / Math.max(l.Z, 0.05)));
+  glow.style.width = (2 * rp / W / SPAN * 100) + "%";
+  glow.style.height = (2 * rp / H / SPAN * 100) + "%";
+  glow.style.background = "radial-gradient(circle, " + l.c + "aa 0%, " + l.c + "44 60%, " + l.c + "00 100%)";
+}
+function stageToUV(ev) {
+  const r = stage.getBoundingClientRect(), c = (v) => Math.min(1 + MARGIN * 0.95, Math.max(-MARGIN * 0.95, v));
+  return [c((ev.clientX - r.left) / r.width * SPAN - MARGIN), c((ev.clientY - r.top) / r.height * SPAN - MARGIN)];
+}
+function startFast() { fast = true; }
+function endFast() { fast = false; redraw(); }
+handle.addEventListener("pointerdown", (ev) => {
+  ev.preventDefault(); ev.stopPropagation();
+  handle.setPointerCapture(ev.pointerId); startFast();
+  const move = (e) => { const [u, v] = stageToUV(e); S.lights[0].u = u; S.lights[0].v = v; redraw(); };
+  const up = () => { handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", up); handle.removeEventListener("pointercancel", up); endFast(); };
+  handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", up); handle.addEventListener("pointercancel", up);
+});
+handle.addEventListener("click", (e) => e.stopPropagation());
+stage.addEventListener("click", (ev) => { const [u, v] = stageToUV(ev); S.lights[0].u = u; S.lights[0].v = v; redraw(); });
+
+function bindSlider(id, key, after) {
+  const el = $(id);
+  el.value = S.lights[0][key];
+  el.addEventListener("input", () => { S.lights[0][key] = +el.value; after && after(); redraw(); });
+  el.addEventListener("pointerdown", startFast);
+  el.addEventListener("change", endFast);
+}
+bindSlider("depth", "t"); bindSlider("size", "s"); bindSlider("bright", "i");
+function syncSliders() { $("depth").value = S.lights[0].t; $("size").value = S.lights[0].s; $("bright").value = S.lights[0].i; }
+
+/* ---------- Reading the picture with Claude ---------- */
+const PROMPT = (n) => `This is a photo of a coloring book page (black line art, uncolored). An app has found the enclosed shapes in the drawing and drawn a yellow number on each one (1 to ${n}). The app will turn the drawing into a simple 3D scene so it can show how a light would cast shadows. It needs you to read the scene.
+
+For EVERY number, decide what that shape is:
+- "wall": part of a back wall or other vertical background surface (including window frames, and pictures or posters that hang flat on the wall)
+- "glass": a see-through window pane in the wall, that daylight could shine through
+- "floor": part of the floor, ground, table or desk top that things rest on (including flat things lying on it, like paper or a phone lying flat)
+- "sky": sky (outdoor scenes only)
+- "object": part of a thing that stands up out of the scene and would cast its own shadow (a character, a mug, a plant, a lamp, a tree, a rock)
+
+For objects, also say which thing it belongs to: give the same short name to every shape that is part of the same thing (all the parts of one character get one name).
+
+Then describe the things:
+- "near": how close to the viewer it is, from 0 (closest) to 1 (farthest, at the back of the scene)
+- "rests_on": "floor", "wall" (hangs on it) or "nothing" (floats)
+
+Also say:
+- "setting": "indoor" or "outdoor"
+- "eye_level": where the viewer's eye level (horizon) is, as a fraction of the picture's height from the top (0 = top edge, 1 = bottom). It can be below 0 if we look down from above the top of the picture.
+
+Reply with only JSON in exactly this shape:
+{"setting":"indoor","eye_level":-0.3,"shapes":{"1":"wall","2":"object:bear","3":"floor"},"things":{"bear":{"near":0.4,"rests_on":"floor"}},"notes":"one sentence on anything unclear"}`;
+
+let sample = null, sampleChecked = false;
+const sampleReady = (window.claude && window.claude.use ? window.claude.use("sample") : Promise.resolve(null))
+  .then((s) => { sample = s; sampleChecked = true; return s; }).catch(() => { sampleChecked = true; return null; });
+let numbered = [];     // regions that got a number: {r, n}
+let readCtl = null;
+
+function regionStats() {
+  const area = new Int32Array(regionCount);
+  for (let i = 0; i < W * H; i++) if (label[i] >= 0 && !lineMask[i]) area[label[i]]++;
+  return area;
+}
+// How much outline each pair of neighbouring shapes shares (through the line between them).
+function neighbours() {
+  const adj = Array.from({ length: regionCount }, () => new Map());
+  const add = (a, b) => { if (a < 0 || b < 0 || a === b) return; adj[a].set(b, (adj[a].get(b) || 0) + 1); adj[b].set(a, (adj[b].get(a) || 0) + 1); };
+  for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) {
+    const i = y * W + x; if (!lineMask[i]) continue;
+    add(label[i], label[i + 1]); add(label[i], label[i + W]);
+  }
+  return adj;
+}
+function numberedImage() {
+  const area = regionStats(), N = W * H;
+  numbered = [];
+  // Each shape's top-left corner, for numbering top to bottom, left to right.
+  const top = new Int32Array(regionCount).fill(H), left = new Int32Array(regionCount).fill(W);
+  for (let i = 0; i < N; i++) { const r = label[i]; if (r < 0 || lineMask[i]) continue; const x = i % W, y = (i - x) / W; if (y < top[r]) top[r] = y; if (x < left[r]) left[r] = x; }
+  for (let r = 0; r < regionCount; r++) if (area[r] >= N * 0.0006) numbered.push({ r, y: Math.floor(regionRep[r] / W), x: regionRep[r] % W, top: top[r], left: left[r] });
+  numbered.sort((a, b) => (a.top - b.top) || (a.left - b.left));
+  numbered.forEach((g, k) => g.n = k + 1);
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d");
+  x.drawImage(srcCanvas, 0, 0);
+  x.fillStyle = "rgba(255,255,255,0.35)"; x.fillRect(0, 0, W, H);
+  const fs = Math.max(13, Math.round(Math.max(W, H) / 60));
+  x.font = `700 ${fs}px Inter, Arial, sans-serif`; x.textAlign = "center"; x.textBaseline = "middle";
+  for (const g of numbered) {
+    const t = String(g.n), w = x.measureText(t).width + fs * 0.6, h = fs * 1.3;
+    x.fillStyle = "#ffe14d"; x.strokeStyle = "#000"; x.lineWidth = 1.5;
+    x.beginPath(); if (x.roundRect) x.roundRect(g.x - w / 2, g.y - h / 2, w, h, h / 2); else x.rect(g.x - w / 2, g.y - h / 2, w, h); x.fill(); x.stroke();
+    x.fillStyle = "#000"; x.fillText(t, g.x, g.y + 1);
+  }
+  return new Promise((res) => c.toBlob((b) => res(b), "image/png"));
+}
+
+async function readScene() {
+  await sampleReady;
+  if (!sample) {
+    readingState = "failed";
+    setStatus("To have the picture read, open this page in the Claude app or on claude.ai. The light still works, but nothing stands up yet.");
+    showReread(false); updateReadingPanel(); return;
+  }
+  readCtl?.abort();
+  readCtl = new AbortController();
+  readingState = "reading"; updateReadingPanel();
+  setStatus("Reading your picture… this takes about 10 seconds.", true);
+  showReread(false);
+  try {
+    const img = await numberedImage();
+    const ans = await sample.json(PROMPT(numbered.length), { images: [img], signal: readCtl.signal });
+    applyReading(ans);
+    readingState = "done";
+    setStatus("");
+  } catch (e) {
+    if (e && e.code === "cancelled") return;
+    readingState = "failed";
+    const msg = {
+      not_granted: "Claude wasn't allowed to read the picture, so nothing stands up. The light still works.",
+      sampling_disabled: "Claude isn't available to this page on your account. The light still works, but nothing stands up.",
+      images_unavailable: "This view can't send pictures to Claude. The light still works, but nothing stands up.",
+      rate_limited: "Claude is busy right now. Wait a minute, then tap \"Read it again\".",
+      invalid_json: "Claude's answer came back garbled. Tap \"Read it again\".",
+      refused: "Claude couldn't read this picture. Try a different photo.",
+    }[e && e.code] || "Couldn't reach Claude just now. Tap \"Read it again\".";
+    setStatus(msg);
+    showReread(!["not_granted", "sampling_disabled", "images_unavailable"].includes(e && e.code));
+  }
+  updateReadingPanel();
+}
+
+// Turn Claude's answer into the 3D scene: what's wall, desk/ground and sky, which shapes stand up together, and the camera.
+function applyReading(ans) {
+  const roleOf = new Array(regionCount).fill(null);   // "wall" | "floor" | "sky" | "obj:<name>"
+  const shapesAns = (ans && ans.shapes) || {};
+  for (const g of numbered) {
+    const v = String(shapesAns[g.n] || "").trim().toLowerCase();
+    if (v.startsWith("object")) roleOf[g.r] = "obj:" + (v.split(":")[1] || "object").trim();
+    else if (v === "wall" || v === "floor" || v === "sky" || v === "glass") roleOf[g.r] = v;
+  }
+  // Small unnumbered bits (eyes, dots) join the shape they share the most outline with.
+  const adj = neighbours();
+  for (let pass = 0; pass < 4; pass++) {
+    for (let r = 0; r < regionCount; r++) {
+      if (roleOf[r]) continue;
+      let best = null, bestN = 0;
+      adj[r].forEach((n, o) => { if (roleOf[o] && n > bestN) { bestN = n; best = roleOf[o]; } });
+      if (best) roleOf[r] = best;
+    }
+  }
+  S.outdoors = String(ans.setting || "").toLowerCase() === "outdoor";
+  // Group object shapes into things; the biggest things get the (limited) object slots.
+  const area = regionStats(), thingArea = new Map();
+  for (let r = 0; r < regionCount; r++) if (roleOf[r] && roleOf[r].startsWith("obj:")) {
+    const n = roleOf[r].slice(4); thingArea.set(n, (thingArea.get(n) || 0) + area[r]);
+  }
+  const names = [...thingArea.keys()].sort((a, b) => thingArea.get(b) - thingArea.get(a)).slice(0, MAXO);
+  objNames = [];
+  names.forEach((n, k) => objNames[k + 1] = n);
+  objOf = new Uint8Array(regionCount);
+  for (let r = 0; r < regionCount; r++) if (roleOf[r] && roleOf[r].startsWith("obj:")) {
+    const k = names.indexOf(roleOf[r].slice(4)); if (k >= 0) objOf[r] = k + 1;
+  }
+  opOf = new Uint8Array(regionCount).fill(255);
+  for (let r = 0; r < regionCount; r++) if (roleOf[r] === "glass") { roleOf[r] = "wall"; opOf[r] = 25; }
+  // Where the wall meets the desk (or the ground meets the sky): fit a line to that boundary.
+  const kind = (r) => r < 0 ? 0 : roleOf[r] === "wall" ? 1 : roleOf[r] === "floor" ? 2 : roleOf[r] === "sky" ? 3 : 0;
+  const top = S.outdoors ? 3 : 1, pts = [];
+  for (let x = 0; x < W; x += 2) for (let y = 1; y < H; y++) {
+    const a = kind(label[(y - 1) * W + x]), b = kind(label[y * W + x]);
+    if (a === top && b === 2) pts.push([x, y]);
+  }
+  const fit = fitLine(pts);
+  debugFit = { n: pts.length, fit, sample: pts.filter((_, i) => i % Math.max(1, Math.floor(pts.length / 25)) === 0) };
+  let eye = Number(ans.eye_level);
+  if (!isFinite(eye)) eye = S.outdoors ? 0.35 : -0.35;
+  if (S.outdoors) {
+    S.horizon = fit ? Math.min(0.95, (fit.a + fit.b * W / 2) / H) : Math.max(-0.5, Math.min(0.95, eye));
+  } else {
+    if (fit) S.crease = { ax: 0, ay: fit.a / H, bx: 1, by: (fit.a + fit.b * W) / H };
+    else S.crease = { ax: 0, ay: 0.6, bx: 1, by: 0.6 };
+    const lowest = Math.min(S.crease.ay, S.crease.by);
+    S.horizon = Math.max(-1.5, Math.min(eye, lowest - 0.12));
+  }
+  // Keep the reading so it survives re-detecting lines (same as the older versions' picks).
+  S.picks = [];
+  for (let r = 0; r < regionCount; r++) if (objOf[r] || opOf[r] < 255) { const i = regionRep[r]; S.picks.push({ u: (i % W) / (W - 1), v: Math.floor(i / W) / (H - 1), obj: objOf[r], op: opOf[r] }); }
+  maskVersion++; objDirty = true; texDirty = true;
+  lastReading = ans;
+  placeDefaultLight();
+}
+let lastReading = null, debugFit = null;
+// Least-squares line y = a + b*x, refit once without the worst outliers.
+function fitLine(pts) {
+  if (pts.length < 12) return null;
+  const solve = (P) => {
+    let sx = 0, sy = 0, sxx = 0, sxy = 0; const n = P.length;
+    for (const [x, y] of P) { sx += x; sy += y; sxx += x * x; sxy += x * y; }
+    const den = n * sxx - sx * sx;
+    const b = Math.abs(den) < 1e-9 ? 0 : (n * sxy - sx * sy) / den;
+    return { a: (sy - b * sx) / n, b };
+  };
+  let f = solve(pts);
+  const res = pts.map(([x, y]) => Math.abs(y - (f.a + f.b * x))).sort((a, b) => a - b);
+  const cut = Math.max(6, res[Math.floor(res.length * 0.7)] * 1.5);
+  const kept = pts.filter(([x, y]) => Math.abs(y - (f.a + f.b * x)) <= cut);
+  if (kept.length >= 12) f = solve(kept);
+  // If the boundary only shows across a narrow stretch (things hide the rest), don't trust its tilt:
+  // treat the line as level. Slivers beside standing things push some points upward, and the real
+  // edge is the lowest steady part, so use a point well down the boundary rather than the middle.
+  let xmin = Infinity, xmax = -Infinity; for (const [x] of pts) { if (x < xmin) xmin = x; if (x > xmax) xmax = x; }
+  const span = (xmax - xmin) / W;
+  if (span < 0.45) {
+    const ys = pts.map(([, y]) => y).sort((a, b) => a - b);
+    return { a: ys[Math.floor(ys.length * 0.7)], b: 0 };
+  }
+  f.b = Math.max(-0.25, Math.min(0.25, f.b)) * Math.min(1, (span - 0.45) / 0.3);
+  return f;
+}
+function placeDefaultLight() {
+  const l = S.lights[0];
+  Object.assign(l, S.outdoors ? { u: 0.12, v: 0.06, t: 0.9 } : { u: 0.22, v: 0.1, t: 0.22 });
+  syncSliders(); redraw();
+}
+
+function setStatus(text, busy) { statusEl.textContent = text; statusEl.classList.toggle("busy", !!busy); }
+function showReread(on) { $("reread").hidden = !on; }
+function thingColor(k) { return [0, 0.33, 0.67].map((o) => Math.round(255 * (0.55 + 0.45 * Math.cos(6.2832 * (k * 0.23 + o))))); }
+function updateReadingPanel() {
+  const lg = $("legend"); lg.textContent = "";
+  const add = (name, col) => { const s = document.createElement("span"), i = document.createElement("i"); i.style.background = `rgb(${col.join(",")})`; s.append(i, document.createTextNode(name)); lg.append(s); };
+  const note = $("readingNote");
+  if (readingState === "reading") { note.textContent = "Reading…"; return; }
+  if (readingState === "failed" || readingState === "none") { note.textContent = "Nothing has been read yet, so the picture is treated as flat."; return; }
+  if (S.outdoors) { add("Sky", [191, 230, 250]); add("Ground", [232, 194, 122]); }
+  else { add("Wall", [143, 180, 232]); add("Desk / floor", [232, 194, 122]); }
+  objNames.forEach((n, k) => { if (n) add(n, thingColor(k)); });
+  const extra = lastReading && lastReading.notes ? " Note from Claude: " + lastReading.notes : "";
+  note.textContent = (readingState === "example" ? "This example was set up by hand." : `Claude read this as ${S.outdoors ? "an outdoor" : "an indoor"} scene with ${objNames.filter(Boolean).length} standing things.`) + extra;
+}
+$("showReading").addEventListener("change", (e) => { S.tap = e.target.checked ? "reading" : "lights"; redraw(); });
+$("reread").addEventListener("click", () => readScene());
+
+/* ---------- Loading pictures ---------- */
+function setSource(drawable, sw, sh) {
+  const k = Math.min(1, MAXDIM / Math.max(sw, sh));
+  W = Math.max(2, Math.round(sw * k)); H = Math.max(2, Math.round(sh * k));
+  srcCanvas.width = W; srcCanvas.height = H;
+  const cx = srcCanvas.getContext("2d", { willReadFrequently: true });
+  cx.fillStyle = "#fff"; cx.fillRect(0, 0, W, H);
+  cx.drawImage(drawable, 0, 0, W, H);
+  canvas.width = W; canvas.height = H;
+  stage.style.setProperty("--ar", (W / H).toFixed(4));
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texImg);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvas);
+  processImage();
+  maskVersion++; objDirty = true; texDirty = true;
+  redraw();
+}
+function loadFile(file) {
+  if (!file || !file.type.startsWith("image/")) { setStatus("That file isn't an image."); return; }
+  setStatus("Loading photo…", true);
+  const url = URL.createObjectURL(file), img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    S.picks = []; S.nudge = {}; objNames = []; lastReading = null;
+    S.outdoors = false; S.crease = { ax: 0, ay: 0.6, bx: 1, by: 0.6 }; S.horizon = -0.35;
+    setTimeout(() => { setSource(img, img.naturalWidth, img.naturalHeight); readScene(); }, 20);
+  };
+  img.onerror = () => setStatus("Couldn't open that image. JPG or PNG work best.");
+  img.src = url;
+}
+$("file").addEventListener("change", (e) => { const f = e.target.files[0]; if (f) loadFile(f); e.target.value = ""; });
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+
+function loadExample() {
+  readCtl?.abort();
+  const c = exampleRoom();
+  const P = (px, py, obj, op) => ({ u: px / 900, v: py / 680, obj, op: op == null ? 255 : op });
+  S.picks = [P(200, 480, 1), P(205, 370, 1), P(330, 450, 2), P(675, 480, 3), P(675, 420, 3), P(785, 470, 3),
+    P(600, 120, 0, 20), P(720, 120, 0, 20), P(600, 220, 0, 20), P(720, 220, 0, 20)];
+  objNames = [, "bottle", "ball", "mug"];
+  S.nudge = {}; S.outdoors = false;
+  S.crease = { ax: 0, ay: 330 / 680, bx: 1, by: 352 / 680 }; S.horizon = -0.35;
+  lastReading = null; readingState = "example";
+  setSource(c, c.width, c.height);
+  placeDefaultLight();
+  setStatus(""); showReread(false); updateReadingPanel();
+}
+$("example").addEventListener("click", loadExample);
+
+/* ---------- Start ---------- */
+try {
+  if (!initGL()) throw new Error("no webgl");
+} catch (e) {
+  console.error(e);
+  stage.innerHTML = '<p class="nogl">This browser can\'t run the 3D lighting (WebGL is off or unsupported). Try Chrome or Safari.</p>';
+  return;
+}
+loadExample();
+requestAnimationFrame(loop);
+window.__shadow = { S, applyReading, numberedImage, get objInfo() { return objInfo; }, get numbered() { return numbered; }, get debugFit() { return debugFit; }, setStatus };
+})();
+</script>
+</body>
+</html>
